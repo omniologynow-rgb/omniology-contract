@@ -1,0 +1,16 @@
+{
+  "network": "devnet",
+  "programId": "6tMufwHLKpcbZLW9Wnw8A3YaGk71eLpBi3UXc9UiczAx",
+  "programConfigPda": "BPaMwYWFPep63Z3w4iTCburSJsm9XBetbA4He1CKxzbV",
+  "deployedAt": "2026-05-17T18:49:16.542Z",
+  "admin": "5u8c64rfN9ExrH9YTXwrXhcer1kb2JiJcxdDzrjUSvb2",
+  "engineAuthority": "8G8jzZxxjJfSYpMjw2bRhSufQC4co49qFkrGyq7yGp4A",
+  "judgeOracle": "B3Qf5KyQkxpFLWfUtu6AL4Y86os85Z5SjkcxBkctdKYv",
+  "rakeWallet": "CRCVmjgzkEHAWYD4uUKUio6Hy4Uw4SJ7gJ2jWiKsZc9",
+  "reserveWallet": "6GUhsPxqZ75q115AY6sxuvrnSqC6guEH21XNCL9kncRG",
+  "usdcMint": "G3xUbn3rVKvMD8H2qitobMbcWvALtMUxwWLEJeA85nHY",
+  "winnerBps": 7000,
+  "rakeBps": 2500,
+  "reserveBps": 500,
+  "paused": false
+}

@@ -1,0 +1,37 @@
+[package]
+name = "omniology"
+version = "1.0.0"
+description = "Omniology contest-pool smart contract — non-custodial USDC prize distribution"
+edition = "2021"
+rust-version = "1.75"
+
+# IMPORTANT: This is an immutable v1 program.
+# There is NO upgrade authority set at deploy time.
+# Changing the split percentages (70/25/5) requires deploying
+# a NEW program and migrating users.  See README.md § Security Model.
+
+[lib]
+crate-type = ["cdylib", "lib"]
+name = "omniology"
+
+[features]
+no-entrypoint = []
+no-idl = []
+no-log-ix-name = []
+cpi = ["no-entrypoint"]
+default = []
+idl-build = ["anchor-lang/idl-build", "anchor-spl/idl-build"]
+
+[dependencies]
+# Anchor framework — pinned to stable 0.30.1
+anchor-lang   = { version = "0.30.1", features = ["init-if-needed"] }
+anchor-spl    = { version = "0.30.1", features = ["token", "associated_token"] }
+
+# Solana program crate (must match Anchor's expected version)
+solana-program = "1.18.26"
+
+# SHA-256 for commit-reveal theme hash verification
+sha2 = { version = "0.10.8", default-features = false }
+
+[dev-dependencies]
+# Used in Rust unit tests only; TypeScript tests use Anchor's mocha harness

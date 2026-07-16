@@ -1,0 +1,30 @@
+# Pinned Rust toolchain for reproducible Anchor 0.30.1 builds (#188).
+#
+# Anchor 0.30.1's IDL build compiles proc-macro2 with the
+# `procmacro2_semver_exempt` cfg, which uses `proc_macro::SourceFile` /
+# `Span::source_file()`. Rust nightlies after ~Sept 2024 removed that API, so a
+# rolling `+nightly` breaks the build:
+#
+#   error[E0425]: cannot find type `SourceFile` in crate `proc_macro`
+#   error[E0599]: no method named `source_file` found for `proc_macro2::Span`
+#
+# Pinning this dated nightly (rustc 1.82.0-nightly) keeps direct cargo/clippy/
+# rustfmt invocations in this directory on the last toolchain that still exposes
+# the API. Must stay paired with `proc-macro2 <= 1.0.94` in Cargo.lock (1.0.95+
+# dropped the `source_file()` wrapper that anchor-syn 0.30.1 still calls).
+#
+# ⚠️ IMPORTANT — `anchor build` needs an ENV VAR, not just this file.
+# Anchor 0.30.1's IDL sub-build shells out to `cargo +nightly …` (the rolling
+# nightly) UNLESS `RUSTUP_TOOLCHAIN` is set, and an explicit `+nightly` overrides
+# this rust-toolchain.toml. So a bare `anchor build` will STILL pick the broken
+# rolling nightly. Always build the program with:
+#
+#     RUSTUP_TOOLCHAIN=nightly-2024-08-01 anchor build
+#
+# (the wrapper contract/run-in-wsl.sh already exports this). This file is what
+# makes that pin reproducible/installable; the env var is what makes Anchor honour
+# it. Verified empirically — see PR #188.
+[toolchain]
+channel = "nightly-2024-08-01"
+components = ["rustfmt", "clippy"]
+profile = "minimal"

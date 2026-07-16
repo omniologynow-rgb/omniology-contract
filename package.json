@@ -1,0 +1,36 @@
+{
+  "name": "omniology-contract",
+  "version": "1.0.0",
+  "description": "Omniology contest pool — Anchor smart contract + test suite",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "anchor build",
+    "test": "anchor test",
+    "test:localnet": "anchor test --skip-build",
+    "deploy:devnet": "anchor deploy --provider.cluster devnet && npx tsx scripts/deploy-devnet.ts",
+    "deploy:mainnet": "anchor deploy --provider.cluster mainnet && npx tsx scripts/deploy-mainnet.ts",
+    "verify:devnet": "anchor verify --provider.cluster devnet $PROGRAM_ID",
+    "lint": "eslint 'tests/**/*.ts' 'scripts/**/*.ts'"
+  },
+  "dependencies": {
+    "@coral-xyz/anchor": "^0.30.1",
+    "@solana/web3.js": "^1.98.0",
+    "@solana/spl-token": "^0.4.9",
+    "@noble/curves": "^1.4.0",
+    "bs58": "^5.0.0"
+  },
+  "devDependencies": {
+    "anchor-bankrun": "^0.5.0",
+    "solana-bankrun": "^0.4.0",
+    "@types/bn.js": "^5.1.6",
+    "@types/chai": "^4.3.12",
+    "@types/mocha": "^10.0.6",
+    "@types/node": "^22.10.0",
+    "chai": "^4.4.1",
+    "mocha": "^10.3.0",
+    "ts-mocha": "^10.0.0",
+    "typescript": "^5.7.0",
+    "tsx": "^4.19.0"
+  }
+}

@@ -1,0 +1,35 @@
+# Rust / Anchor build artifacts
+target/
+.anchor/
+**/*.rs.bk
+
+# Anchor / Solana keypairs and local config (never commit)
+*.key
+*-keypair.json
+deploy-keypair.json
+programs/**/target/
+
+# Node
+node_modules/
+.yarn/
+.pnp.*
+npm-debug.log*
+yarn-error.log
+
+# Environment / secrets
+.env
+.env.*
+!.env.example
+
+# Editor / OS
+.idea/
+.vscode/
+*.swp
+.DS_Store
+Thumbs.db
+
+# Logs
+*.log
+
+# Local Claude tooling
+.claude/
