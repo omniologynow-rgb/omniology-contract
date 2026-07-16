@@ -125,7 +125,9 @@ the coverage breakdown.
 programs/omniology/src/lib.rs   The entire program (~1,850 lines)
 tests/omniology.ts              Integration test suite
 tests/helpers/ed25519.ts        Ed25519 verdict-signature test helper
-scripts/                        Deploy + devnet validation scripts
+scripts/                        Devnet + mainnet deploy scripts (deploy-devnet.ts,
+                                deploy-mainnet.ts) and devnet smoke/payout tests
+                                (smoke-test-devnet.ts, payout-test-devnet.ts)
 Anchor.toml                     Toolchain + program config
 rust-toolchain.toml             Pinned Rust nightly
 deployed-devnet.json            Devnet deployment metadata (public addresses)
