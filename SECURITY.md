@@ -92,6 +92,29 @@ The suite in [`tests/omniology.ts`](tests/omniology.ts) covers **38 cases** acro
 
 ---
 
+## Chapter 3 internal verification (July 2026)
+
+The **Chapter 3** upgrade (Omega laddered payouts — `begin_settlement`,
+`settle_places_batch`, `abort_settlement`, the `SettlementState` PDA, and the
+`PlaceAward` struct) is an **additive** change on top of the reviewed base; it
+does not alter any existing instruction signature, the `ContestPool` layout, or
+tracks 0–2 behavior (see [`CHANGELOG.md`](CHANGELOG.md)).
+
+Before deploying Chapter 3 to mainnet we completed an internal verification pass:
+a dedicated `anchor-bankrun` suite ([`tests/omega-settlement.ts`](tests/omega-settlement.ts),
+9/9 — conservation, awards-hash integrity, replay resistance, abort correctness,
+and a `submit_winner` byte-identity regression for tracks 0–2), a live devnet
+end-to-end matrix (22/22), byte-identical sha256 checks at every ceremony gate,
+and post-deploy on-chain validation of a real settlement to the micro. The full
+record is in [`VERIFICATION_v4.md`](VERIFICATION_v4.md).
+
+**This internal pass is not a formal third-party audit.** No external security
+firm has reviewed the Chapter 3 surface; a formal audit remains planned per the
+[Formal-audit roadmap](#formal-audit-roadmap) below and, when completed, will be
+published as `SECURITY_AUDIT_v4.md`.
+
+---
+
 ## Known limitations & operational assumptions
 
 - **The program is upgradeable** under a 2-of-3 Squads multisig. It is not immutable.

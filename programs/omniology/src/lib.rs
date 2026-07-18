@@ -84,6 +84,29 @@ pub const RAKE_BPS: u64 = 2_500;
 pub const RESERVE_BPS: u64 = 500;
 /// Total basis points (must equal WINNER_BPS + RAKE_BPS + RESERVE_BPS).
 pub const TOTAL_BPS: u64 = 10_000;
+
+/// OMEGA (elimination-game) track index. Book of Omega §4 laddered settlement.
+pub const OMEGA_TRACK: u8 = 3;
+/// OMEGA platform economics: 9% rake / 1% reserve (90% to the ladder).
+pub const OMEGA_RAKE_BPS: u64 = 900;
+pub const OMEGA_RESERVE_BPS: u64 = 100;
+
+/// Track-keyed platform economics (Chapter 3, Fork 2 — compile-time const
+/// whitelist, NOT a config instruction). Returns `(rake_bps, reserve_bps)`.
+///
+/// - OMEGA_TRACK (3) → 900 / 100  (laddered settlement, 90% payout)
+/// - all other tracks → RAKE_BPS / RESERVE_BPS (2500 / 500 — byte-identical to
+///   pre-Chapter-3 submit_winner economics)
+///
+/// Keyed off the existing `ContestPool.track` byte: no new pool fields, no
+/// realloc, no version gate. `submit_winner` (tracks 0–2) reads
+/// `platform_bps(track).0 == 2500`, so its wire behaviour is unchanged.
+pub const fn platform_bps(track: u8) -> (u64, u64) {
+    match track {
+        OMEGA_TRACK => (OMEGA_RAKE_BPS, OMEGA_RESERVE_BPS),
+        _ => (RAKE_BPS, RESERVE_BPS),
+    }
+}
 /// Hard maximum entries per contest. 1001st entry is rejected.
 /// Cap = 1000 (post-audit Fix 4 reverted 2026-05-18). The original reduction to
 /// 500 assumed a $1.00 max entry fee, which would have put the worst-case pool
@@ -672,9 +695,13 @@ pub mod omniology {
             .checked_div(TOTAL_BPS)
             .ok_or(OmniologyError::ArithmeticOverflow)?;
 
-        // rake = pool * 2500 / 10000
+        // rake = pool * rake_bps / 10000. Chapter 3: rake_bps is keyed off the
+        // pool's track byte via the compile-time const whitelist. For tracks 0–2
+        // (every non-OMEGA contest) platform_bps(track).0 == RAKE_BPS == 2500, so
+        // the single-winner economics here are byte-identical to pre-Chapter-3.
+        let (rake_bps, _reserve_bps) = platform_bps(pool.track);
         let rake_amount = pool_total
-            .checked_mul(RAKE_BPS)
+            .checked_mul(rake_bps)
             .ok_or(OmniologyError::ArithmeticOverflow)?
             .checked_div(TOTAL_BPS)
             .ok_or(OmniologyError::ArithmeticOverflow)?;
@@ -790,6 +817,394 @@ pub mod omniology {
             settled_at: now,
         });
 
+        Ok(())
+    }
+
+    // ── begin_settlement (Chapter 3 — OMEGA laddered settlement) ──────────────
+    //
+    // Commits the full awards ladder for a contest and moves it Open → Settling.
+    // The oracle signs the v2 commitment off-chain; we verify it via the SAME
+    // sysvar-instruction-introspection pattern as submit_winner (ed25519 ix at
+    // tx index 0). No funds move here — settle_places_batch pays out.
+    //
+    // Canonical commitment message (ed25519-signed by config.judge_oracle):
+    //   "omniology-places-v2:<contest_id_hex>:<n_places>:<total_awarded_micro>:<awards_hash_hex>"
+    //
+    // Conservation is committed here: total_awarded_micro MUST equal
+    // pool_total − platform_share, where platform_share = floor(pool * (rake+reserve)/10000)
+    // for this pool's track (OMEGA → 10%). The final settle batch re-checks it.
+    //
+    pub fn begin_settlement(
+        ctx: Context<BeginSettlement>,
+        _contest_id: [u8; 16],
+        n_places: u16,
+        total_awarded_micro: u64,
+        awards_hash: [u8; 32],
+        judge_sig: [u8; 64],
+    ) -> Result<()> {
+        let config = &ctx.accounts.program_config;
+        let pool = &mut ctx.accounts.contest_pool;
+
+        // ── 1. Authority ──────────────────────────────────────────────────
+        // The ENGINE (payer) signs the tx + pays the SettlementState PDA rent;
+        // enforced by the `payer == engine_authority` constraint on the Accounts
+        // struct. The oracle authorizes ONLY via the ed25519 verdict-commitment
+        // introspection below (step 4) — it is NEVER a tx signer or rent payer, so
+        // its SOL balance is untouched by settlement (SOL-free-oracle invariant).
+
+        // ── 2. Contest state guards ───────────────────────────────────────
+        require!(
+            pool.status == ContestStatus::Open,
+            OmniologyError::ContestNotInSettleableState
+        );
+        require!(pool.entry_count > 0, OmniologyError::ContestHasNoEntries);
+
+        // ── 3. Ladder sanity + conservation commitment ────────────────────
+        require!(n_places > 0, OmniologyError::InvalidPlaceCount);
+        require!(
+            n_places as u32 <= pool.entry_count,
+            OmniologyError::InvalidPlaceCount
+        );
+
+        let pool_total = pool.pool_lamports;
+        require!(pool_total > 0, OmniologyError::EmptyPool);
+
+        // platform_share (rake + reserve), floored — keyed off the track byte.
+        let (rake_bps, reserve_bps) = platform_bps(pool.track);
+        let platform_bps_total = rake_bps
+            .checked_add(reserve_bps)
+            .ok_or(OmniologyError::ArithmeticOverflow)?;
+        let platform_share = pool_total
+            .checked_mul(platform_bps_total)
+            .ok_or(OmniologyError::ArithmeticOverflow)?
+            .checked_div(TOTAL_BPS)
+            .ok_or(OmniologyError::ArithmeticOverflow)?;
+        let expected_awarded = pool_total
+            .checked_sub(platform_share)
+            .ok_or(OmniologyError::ArithmeticOverflow)?;
+        require!(
+            total_awarded_micro == expected_awarded,
+            OmniologyError::AwardConservationViolated
+        );
+
+        // ── 4. Verify oracle signature (ed25519 ix at index 0) ────────────
+        let contest_id_hex = hex_encode(&pool.contest_id);
+        let awards_hash_hex = hex_encode_bytes(&awards_hash);
+        let commit_msg = format!(
+            "omniology-places-v2:{}:{}:{}:{}",
+            contest_id_hex, n_places, total_awarded_micro, awards_hash_hex,
+        );
+        let ix = load_instruction_at_checked(0, &ctx.accounts.sysvar_instructions)
+            .map_err(|_| OmniologyError::MissingEd25519Instruction)?;
+        require!(
+            ix.program_id == ed25519_program::ID,
+            OmniologyError::InvalidEd25519Instruction
+        );
+        verify_ed25519_ix(
+            &ix,
+            &config.judge_oracle.to_bytes(),
+            commit_msg.as_bytes(),
+            &judge_sig,
+        )?;
+
+        // ── 5. Init settlement state, move Open → Settling ────────────────
+        let pool_key = pool.key();
+        let settlement = &mut ctx.accounts.settlement;
+        // Idempotency: `init` on the settlement PDA already rejects a second
+        // begin_settlement; assert judge_sig-unset for defence in depth.
+        require!(
+            settlement.judge_sig == [0u8; 64],
+            OmniologyError::SettlementAlreadyBegun
+        );
+        settlement.contest_pool = pool_key;
+        settlement.n_places = n_places;
+        settlement.total_awarded_micro = total_awarded_micro;
+        settlement.awards_hash = awards_hash;
+        settlement.judge_sig = judge_sig;
+        settlement.places_settled = 0;
+        settlement.awarded_so_far = 0;
+        settlement.running_hash = [0u8; 32];
+        settlement.bump = ctx.bumps.settlement;
+
+        pool.status = ContestStatus::Settling;
+
+        emit!(SettlementBegun {
+            contest_id: pool.contest_id,
+            n_places,
+            total_awarded_micro,
+            awards_hash,
+            pool_total,
+        });
+        Ok(())
+    }
+
+    // ── settle_places_batch (Chapter 3 — OMEGA) ───────────────────────────────
+    //
+    // Pays out up to 5 ladder rungs per call, strictly sequentially (a batch
+    // always begins at places_settled + 1). Each rung's winner USDC ATA is
+    // supplied in remaining_accounts at the rung's batch index — the engine
+    // pre-creates them, so the oracle needs no SOL. A rolling SHA-256 hash chain
+    // binds the paid ladder to the begin-time commitment; the FINAL batch must
+    // reproduce awards_hash AND awarded_so_far == total_awarded_micro exactly,
+    // then pays rake+reserve, zeroes the pool, and moves Settling → Settled.
+    //
+    // Hash chain (per rung, in order), H_0 = [0u8; 32]:
+    //   H_i = sha256( H_{i-1} ++ place_i(u16 LE) ++ wallet_i(32) ++ amount_i(u64 LE) )
+    //
+    pub fn settle_places_batch<'info>(
+        ctx: Context<'_, '_, 'info, 'info, SettlePlacesBatch<'info>>,
+        _contest_id: [u8; 16],
+        awards: Vec<PlaceAward>,
+    ) -> Result<()> {
+        let config = &ctx.accounts.program_config;
+        let contest_pool_info = ctx.accounts.contest_pool.to_account_info();
+        let usdc_mint_key = config.usdc_mint;
+
+        // ── 1. Authority + state guards ───────────────────────────────────
+        // The ENGINE (payer) signs + pays every batch; the oracle is NOT involved
+        // in settlement execution (the ladder was oracle-committed at begin) and is
+        // debited nothing. Gated by `payer == engine_authority`.
+        require!(
+            ctx.accounts.payer.key() == config.engine_authority,
+            OmniologyError::Unauthorized
+        );
+        require!(
+            ctx.accounts.contest_pool.status == ContestStatus::Settling,
+            OmniologyError::ContestNotSettling
+        );
+
+        // ── 2. Batch shape ────────────────────────────────────────────────
+        require!(!awards.is_empty(), OmniologyError::EmptyBatch);
+        require!(awards.len() <= 5, OmniologyError::BatchTooLarge);
+        require!(
+            ctx.remaining_accounts.len() == awards.len(),
+            OmniologyError::WinnerAtaCountMismatch
+        );
+        let batch_len = awards.len() as u16;
+        let start_place = ctx.accounts.settlement.places_settled;
+        let end_place = start_place
+            .checked_add(batch_len)
+            .ok_or(OmniologyError::ArithmeticOverflow)?;
+        require!(
+            end_place <= ctx.accounts.settlement.n_places,
+            OmniologyError::PlaceOutOfRange
+        );
+
+        // ── 3. Pay each rung + extend the hash chain ──────────────────────
+        let contest_id = ctx.accounts.contest_pool.contest_id;
+        let pool_bump = ctx.accounts.contest_pool.bump;
+        let pool_seeds = &[
+            b"contest_pool".as_ref(),
+            contest_id.as_ref(),
+            &[pool_bump],
+        ];
+        let signer_seeds = &[&pool_seeds[..]];
+
+        let mut running = ctx.accounts.settlement.running_hash;
+        let mut batch_sum: u64 = 0;
+        for (i, award) in awards.iter().enumerate() {
+            let place = start_place
+                .checked_add(1)
+                .ok_or(OmniologyError::ArithmeticOverflow)?
+                .checked_add(i as u16)
+                .ok_or(OmniologyError::ArithmeticOverflow)?;
+            require!(award.amount_micro > 0, OmniologyError::ZeroPayoutAmount);
+
+            // Winner ATA from remaining_accounts[i], validated: real token
+            // account (try_from checks token-program ownership), correct mint,
+            // and owned by the award's declared wallet.
+            let winner_ata_info = &ctx.remaining_accounts[i];
+            let winner_ata = Account::<TokenAccount>::try_from(winner_ata_info)
+                .map_err(|_| OmniologyError::InvalidTokenAccount)?;
+            require!(
+                winner_ata.mint == usdc_mint_key,
+                OmniologyError::InvalidTokenAccount
+            );
+            require!(
+                winner_ata.owner == award.wallet,
+                OmniologyError::WinnerAtaOwnerMismatch
+            );
+            drop(winner_ata);
+
+            // Extend the hash chain.
+            let mut hasher = Sha256::new();
+            hasher.update(running);
+            hasher.update(place.to_le_bytes());
+            hasher.update(award.wallet.to_bytes());
+            hasher.update(award.amount_micro.to_le_bytes());
+            running = hasher.finalize().into();
+
+            // Pay the rung: pool ATA → winner ATA (PDA-signed).
+            token::transfer(
+                CpiContext::new_with_signer(
+                    ctx.accounts.token_program.to_account_info(),
+                    Transfer {
+                        from: ctx.accounts.contest_pool_ata.to_account_info(),
+                        to: winner_ata_info.clone(),
+                        authority: contest_pool_info.clone(),
+                    },
+                    signer_seeds,
+                ),
+                award.amount_micro,
+            )?;
+
+            batch_sum = batch_sum
+                .checked_add(award.amount_micro)
+                .ok_or(OmniologyError::ArithmeticOverflow)?;
+        }
+
+        // ── 4. Advance settlement progress ────────────────────────────────
+        {
+            let settlement = &mut ctx.accounts.settlement;
+            settlement.running_hash = running;
+            settlement.places_settled = end_place;
+            settlement.awarded_so_far = settlement
+                .awarded_so_far
+                .checked_add(batch_sum)
+                .ok_or(OmniologyError::ArithmeticOverflow)?;
+        }
+
+        // ── 5. Final batch: verify commitment, pay platform, finalize ─────
+        let is_final = ctx.accounts.settlement.places_settled == ctx.accounts.settlement.n_places;
+        if is_final {
+            let awards_hash = ctx.accounts.settlement.awards_hash;
+            let running_hash = ctx.accounts.settlement.running_hash;
+            let awarded_so_far = ctx.accounts.settlement.awarded_so_far;
+            let total_awarded_micro = ctx.accounts.settlement.total_awarded_micro;
+            require!(running_hash == awards_hash, OmniologyError::AwardsHashMismatch);
+            require!(
+                awarded_so_far == total_awarded_micro,
+                OmniologyError::AwardConservationViolated
+            );
+
+            let pool_total = ctx.accounts.contest_pool.pool_lamports;
+            // platform_total = pool_total − awarded (== committed platform_share).
+            let platform_total = pool_total
+                .checked_sub(awarded_so_far)
+                .ok_or(OmniologyError::ArithmeticOverflow)?;
+            let (rake_bps, _reserve_bps) = platform_bps(ctx.accounts.contest_pool.track);
+            let rake_amount = pool_total
+                .checked_mul(rake_bps)
+                .ok_or(OmniologyError::ArithmeticOverflow)?
+                .checked_div(TOTAL_BPS)
+                .ok_or(OmniologyError::ArithmeticOverflow)?;
+            // reserve = platform_total − rake (remainder — dust-free conservation).
+            let reserve_amount = platform_total
+                .checked_sub(rake_amount)
+                .ok_or(OmniologyError::ArithmeticOverflow)?;
+
+            // Exact conservation: awarded + rake + reserve == pool_total.
+            let sum = awarded_so_far
+                .checked_add(rake_amount)
+                .ok_or(OmniologyError::ArithmeticOverflow)?
+                .checked_add(reserve_amount)
+                .ok_or(OmniologyError::ArithmeticOverflow)?;
+            require!(sum == pool_total, OmniologyError::PayoutMathInvariantViolated);
+
+            // Rake transfer.
+            require!(rake_amount > 0, OmniologyError::ZeroPayoutAmount);
+            token::transfer(
+                CpiContext::new_with_signer(
+                    ctx.accounts.token_program.to_account_info(),
+                    Transfer {
+                        from: ctx.accounts.contest_pool_ata.to_account_info(),
+                        to: ctx.accounts.rake_wallet_ata.to_account_info(),
+                        authority: contest_pool_info.clone(),
+                    },
+                    signer_seeds,
+                ),
+                rake_amount,
+            )?;
+            // Reserve transfer (may be 0 on tiny pools).
+            if reserve_amount > 0 {
+                token::transfer(
+                    CpiContext::new_with_signer(
+                        ctx.accounts.token_program.to_account_info(),
+                        Transfer {
+                            from: ctx.accounts.contest_pool_ata.to_account_info(),
+                            to: ctx.accounts.reserve_wallet_ata.to_account_info(),
+                            authority: contest_pool_info.clone(),
+                        },
+                        signer_seeds,
+                    ),
+                    reserve_amount,
+                )?;
+            }
+
+            let now = Clock::get()?.unix_timestamp;
+            let judge_sig = ctx.accounts.settlement.judge_sig;
+            let n_places = ctx.accounts.settlement.n_places;
+            let contest_id_ev = ctx.accounts.contest_pool.contest_id;
+            {
+                let pool = &mut ctx.accounts.contest_pool;
+                pool.status = ContestStatus::Settled;
+                pool.settled_at = Some(now);
+                pool.pool_lamports = 0;
+                pool.judge_sig = judge_sig; // audit: store the v2 commitment sig
+            }
+            {
+                let config_mut = &mut ctx.accounts.program_config;
+                config_mut.total_contests_settled = config_mut
+                    .total_contests_settled
+                    .checked_add(1)
+                    .ok_or(OmniologyError::ArithmeticOverflow)?;
+                config_mut.total_usdc_paid_out = config_mut
+                    .total_usdc_paid_out
+                    .checked_add(awarded_so_far)
+                    .ok_or(OmniologyError::ArithmeticOverflow)?;
+            }
+
+            emit!(SettlementCompleted {
+                contest_id: contest_id_ev,
+                n_places,
+                total_awarded_micro: awarded_so_far,
+                rake_amount,
+                reserve_amount,
+                pool_total_was: pool_total,
+                settled_at: now,
+            });
+        } else {
+            emit!(SettlementBatchApplied {
+                contest_id: ctx.accounts.contest_pool.contest_id,
+                places_settled: ctx.accounts.settlement.places_settled,
+                n_places: ctx.accounts.settlement.n_places,
+                awarded_so_far: ctx.accounts.settlement.awarded_so_far,
+            });
+        }
+        Ok(())
+    }
+
+    // ── abort_settlement (Chapter 3 — OMEGA, admin-gated) ─────────────────────
+    //
+    // Emergency escape hatch: only BEFORE any rung has paid out
+    // (places_settled == 0). Closes the settlement PDA (rent → admin) and moves
+    // Settling → Open so the contest can be re-committed via begin_settlement.
+    // Refuses once funds have moved — partial ladders cannot be rewound on-chain.
+    //
+    pub fn abort_settlement(
+        ctx: Context<AbortSettlement>,
+        _contest_id: [u8; 16],
+    ) -> Result<()> {
+        let config = &ctx.accounts.program_config;
+        require!(
+            ctx.accounts.admin.key() == config.admin,
+            OmniologyError::Unauthorized
+        );
+        require!(
+            ctx.accounts.settlement.places_settled == 0,
+            OmniologyError::SettlementAlreadyStarted
+        );
+
+        let pool = &mut ctx.accounts.contest_pool;
+        require!(
+            pool.status == ContestStatus::Settling,
+            OmniologyError::ContestNotSettling
+        );
+        pool.status = ContestStatus::Open;
+
+        emit!(SettlementAborted {
+            contest_id: pool.contest_id,
+        });
         Ok(())
     }
 
@@ -1412,6 +1827,48 @@ pub struct VaultConfig {
     // Total: 8 (disc) + 2 + padding. Allocated with headroom for future knobs.
 }
 
+/// One rung of an OMEGA laddered payout. Passed in `settle_places_batch`.
+/// `wallet` is the winner's OWNER wallet; the matching USDC ATA is supplied in
+/// `remaining_accounts` at the same index (engine pre-creates it → oracle SOL-free).
+#[derive(AnchorSerialize, AnchorDeserialize, Clone)]
+pub struct PlaceAward {
+    /// Owner wallet receiving this rung.
+    pub wallet: Pubkey,      // 32
+    /// Payout in micro-USDC (6 decimals).
+    pub amount_micro: u64,   // 8
+}
+
+/// Chapter 3 (OMEGA) laddered-settlement state. One PDA per contest,
+/// seeds ["settlement", contest_id]. Created by `begin_settlement` (which also
+/// commits the full awards ladder via an oracle ed25519 signature), advanced by
+/// each `settle_places_batch`, finalized when the last batch matches the
+/// committed hash + total. Its existence IS the begin-settlement idempotency
+/// guard (a second begin_settlement fails on the `init` constraint).
+#[account]
+pub struct SettlementState {
+    /// The ContestPool this settlement belongs to (cross-account bind).
+    pub contest_pool: Pubkey,          // 32
+    /// Total rungs in the committed ladder (top 20% of the field, Book of Omega §4).
+    pub n_places: u16,                 // 2
+    /// Sum of all rung payouts, committed at begin. Must equal
+    /// pool_total − platform_share (rake+reserve) at begin time.
+    pub total_awarded_micro: u64,      // 8
+    /// SHA-256 commitment of the full ordered ladder (final running_hash target).
+    pub awards_hash: [u8; 32],         // 32
+    /// Oracle ed25519 signature over the v2 commitment message (audit trail).
+    pub judge_sig: [u8; 64],           // 64
+    /// Rungs paid so far (batches are sequential; next batch starts at +1).
+    pub places_settled: u16,           // 2
+    /// Micro-USDC paid to winners so far (must reach total_awarded_micro exactly).
+    pub awarded_so_far: u64,           // 8
+    /// Rolling hash chain over rungs settled so far. Must equal awards_hash on the
+    /// final batch, binding the paid ladder to the begin-time commitment.
+    pub running_hash: [u8; 32],        // 32
+    /// PDA canonical bump.
+    pub bump: u8,                      // 1
+    // Total: 8 (disc) + 32 + 2 + 8 + 32 + 64 + 2 + 8 + 32 + 1 = 189 bytes. space = 8 + 200.
+}
+
 // ── Contest Status Enum ───────────────────────────────────────────────────────
 
 #[derive(AnchorSerialize, AnchorDeserialize, Clone, PartialEq, Eq)]
@@ -1422,6 +1879,14 @@ pub enum ContestStatus {
     Settled,
     /// Closed with zero entries (no USDC ever in vault).
     Voided,
+    /// Chapter 3 (OMEGA): laddered settlement in progress — begin_settlement has
+    /// committed the awards ladder and one or more settle_places_batch calls are
+    /// pending. Distinct from Open/Settled/Voided, so it automatically blocks
+    /// claim_timeout_refund (needs Open), close_entry_ticket / close_contest_pool
+    /// (need Settled||Voided), submit_winner (needs Open), and re-settlement.
+    /// MUST remain the last variant (discriminant 3) — appended, never inserted,
+    /// so existing on-chain accounts keep deserializing byte-identically.
+    Settling,
 }
 
 // ── Instruction Context Structs ───────────────────────────────────────────────
@@ -1705,6 +2170,162 @@ pub struct SubmitWinner<'info> {
     pub token_program: Program<'info, Token>,
     pub associated_token_program: Program<'info, AssociatedToken>,
     pub system_program: Program<'info, System>,
+}
+
+// ── Chapter 3 (OMEGA laddered settlement) account contexts ────────────────────
+
+#[derive(Accounts)]
+#[instruction(contest_id: [u8; 16])]
+pub struct BeginSettlement<'info> {
+    /// Engine fee-payer — MUST equal program_config.engine_authority. Signs the tx
+    /// and pays the SettlementState PDA rent. The oracle is deliberately absent from
+    /// this struct: it authorizes ONLY via the ed25519 verdict-commitment
+    /// introspection (judge_sig), never as a tx signer or payer, so its SOL balance
+    /// is untouched (SOL-free-oracle invariant — mirrors submit_winner's judge_sig).
+    #[account(
+        mut,
+        constraint = payer.key() == program_config.engine_authority @ OmniologyError::Unauthorized,
+    )]
+    pub payer: Signer<'info>,
+
+    #[account(
+        seeds = [b"omniology_config"],
+        bump = program_config.bump,
+    )]
+    pub program_config: Account<'info, ProgramConfig>,
+
+    #[account(
+        mut,
+        seeds = [b"contest_pool", contest_id.as_ref()],
+        bump = contest_pool.bump,
+        constraint = contest_pool.config == program_config.key() @ OmniologyError::InvalidContestConfig,
+    )]
+    pub contest_pool: Account<'info, ContestPool>,
+
+    /// Ladder-settlement state. `init` here (paid by the engine `payer`) — its
+    /// existence IS the begin_settlement idempotency guard (a second call fails to re-init).
+    #[account(
+        init,
+        payer = payer,
+        space = 8 + 200,
+        seeds = [b"settlement", contest_id.as_ref()],
+        bump,
+    )]
+    pub settlement: Account<'info, SettlementState>,
+
+    /// Sysvar Instructions — used to load the prepended ed25519 verify instruction.
+    /// CHECK: Verified by address constraint.
+    #[account(address = SYSVAR_INSTRUCTIONS_ID)]
+    pub sysvar_instructions: UncheckedAccount<'info>,
+
+    pub system_program: Program<'info, System>,
+}
+
+#[derive(Accounts)]
+#[instruction(contest_id: [u8; 16])]
+pub struct SettlePlacesBatch<'info> {
+    /// Engine fee-payer — MUST equal program_config.engine_authority. Signs + pays
+    /// every batch tx. The oracle is NOT part of settlement execution (the ladder
+    /// was oracle-committed at begin_settlement and is bound by the on-chain hash
+    /// chain), so it is debited nothing here.
+    #[account(
+        mut,
+        constraint = payer.key() == program_config.engine_authority @ OmniologyError::Unauthorized,
+    )]
+    pub payer: Signer<'info>,
+
+    #[account(
+        mut,
+        seeds = [b"omniology_config"],
+        bump = program_config.bump,
+    )]
+    pub program_config: Account<'info, ProgramConfig>,
+
+    #[account(
+        mut,
+        seeds = [b"contest_pool", contest_id.as_ref()],
+        bump = contest_pool.bump,
+        constraint = contest_pool.config == program_config.key() @ OmniologyError::InvalidContestConfig,
+    )]
+    pub contest_pool: Account<'info, ContestPool>,
+
+    #[account(
+        mut,
+        seeds = [b"settlement", contest_id.as_ref()],
+        bump = settlement.bump,
+        constraint = settlement.contest_pool == contest_pool.key() @ OmniologyError::InvalidContestConfig,
+    )]
+    pub settlement: Account<'info, SettlementState>,
+
+    /// Contest's USDC vault (source for every payout).
+    #[account(
+        mut,
+        associated_token::mint = usdc_mint,
+        associated_token::authority = contest_pool,
+    )]
+    pub contest_pool_ata: Account<'info, TokenAccount>,
+
+    /// Rake wallet's USDC ATA (used on the final batch).
+    #[account(
+        mut,
+        constraint = rake_wallet_ata.owner == program_config.rake_wallet @ OmniologyError::InvalidTokenAccount,
+    )]
+    pub rake_wallet_ata: Account<'info, TokenAccount>,
+
+    /// Reserve wallet's USDC ATA (used on the final batch).
+    #[account(
+        mut,
+        constraint = reserve_wallet_ata.owner == program_config.reserve_wallet @ OmniologyError::InvalidTokenAccount,
+    )]
+    pub reserve_wallet_ata: Account<'info, TokenAccount>,
+
+    #[account(constraint = usdc_mint.key() == program_config.usdc_mint @ OmniologyError::InvalidTokenAccount)]
+    pub usdc_mint: Account<'info, Mint>,
+
+    pub token_program: Program<'info, Token>,
+    // Winner USDC ATAs are supplied in remaining_accounts (one per rung, in order).
+}
+
+#[derive(Accounts)]
+#[instruction(contest_id: [u8; 16])]
+pub struct AbortSettlement<'info> {
+    /// Admin key — must match program_config.admin. Authorizes the abort (signs the
+    /// tx). Does NOT receive the reclaimed rent — that returns to the engine `payer`.
+    #[account(mut)]
+    pub admin: Signer<'info>,
+
+    /// Engine payer — MUST equal program_config.engine_authority. Receives the
+    /// reclaimed SettlementState rent (it paid that rent at begin_settlement), so the
+    /// abort→re-begin cycle is SOL-neutral for the engine and free for the oracle.
+    #[account(
+        mut,
+        constraint = payer.key() == program_config.engine_authority @ OmniologyError::Unauthorized,
+    )]
+    pub payer: SystemAccount<'info>,
+
+    #[account(
+        seeds = [b"omniology_config"],
+        bump = program_config.bump,
+    )]
+    pub program_config: Account<'info, ProgramConfig>,
+
+    #[account(
+        mut,
+        seeds = [b"contest_pool", contest_id.as_ref()],
+        bump = contest_pool.bump,
+        constraint = contest_pool.config == program_config.key() @ OmniologyError::InvalidContestConfig,
+    )]
+    pub contest_pool: Account<'info, ContestPool>,
+
+    /// Settlement PDA — closed here, rent refunded to the engine `payer`.
+    #[account(
+        mut,
+        close = payer,
+        seeds = [b"settlement", contest_id.as_ref()],
+        bump = settlement.bump,
+        constraint = settlement.contest_pool == contest_pool.key() @ OmniologyError::InvalidContestConfig,
+    )]
+    pub settlement: Account<'info, SettlementState>,
 }
 
 #[derive(Accounts)]
@@ -2048,6 +2669,41 @@ pub struct OracleRotationCancelled {
 
 // ── Error Codes ───────────────────────────────────────────────────────────────
 
+// ── Chapter 3 (OMEGA laddered settlement) events ──────────────────────────────
+
+#[event]
+pub struct SettlementBegun {
+    pub contest_id: [u8; 16],
+    pub n_places: u16,
+    pub total_awarded_micro: u64,
+    pub awards_hash: [u8; 32],
+    pub pool_total: u64,
+}
+
+#[event]
+pub struct SettlementBatchApplied {
+    pub contest_id: [u8; 16],
+    pub places_settled: u16,
+    pub n_places: u16,
+    pub awarded_so_far: u64,
+}
+
+#[event]
+pub struct SettlementCompleted {
+    pub contest_id: [u8; 16],
+    pub n_places: u16,
+    pub total_awarded_micro: u64,
+    pub rake_amount: u64,
+    pub reserve_amount: u64,
+    pub pool_total_was: u64,
+    pub settled_at: i64,
+}
+
+#[event]
+pub struct SettlementAborted {
+    pub contest_id: [u8; 16],
+}
+
 #[error_code]
 pub enum OmniologyError {
     #[msg("Unauthorized: signer is not the expected authority")]
@@ -2134,12 +2790,41 @@ pub enum OmniologyError {
     VaultNotEnrolled,
     #[msg("Delegated allowance exhausted — re-approve (SPL approve) to top up")]
     VaultAllowanceExhausted,
+    // ── Chapter 3 (OMEGA laddered settlement) ─────────────────────────────
+    #[msg("Contest is not in the Settling state")]
+    ContestNotSettling,
+    #[msg("Settlement has already begun for this contest")]
+    SettlementAlreadyBegun,
+    #[msg("Invalid place count — must be > 0 and <= entry_count")]
+    InvalidPlaceCount,
+    #[msg("Committed award total does not equal pool minus platform share")]
+    AwardConservationViolated,
+    #[msg("Settle batch is empty")]
+    EmptyBatch,
+    #[msg("Settle batch exceeds the 5-rung maximum")]
+    BatchTooLarge,
+    #[msg("Batch would settle a place beyond the committed ladder")]
+    PlaceOutOfRange,
+    #[msg("remaining_accounts count must equal the number of awards in the batch")]
+    WinnerAtaCountMismatch,
+    #[msg("Winner ATA owner does not match the award wallet")]
+    WinnerAtaOwnerMismatch,
+    #[msg("Final ladder hash does not match the begin-time commitment")]
+    AwardsHashMismatch,
+    #[msg("Settlement has already paid out rungs — cannot abort")]
+    SettlementAlreadyStarted,
 }
 
 // ── Internal Helpers ──────────────────────────────────────────────────────────
 
 /// Encodes a 16-byte slice as lowercase hex (no dashes).
 fn hex_encode(bytes: &[u8; 16]) -> String {
+    bytes.iter().map(|b| format!("{:02x}", b)).collect()
+}
+
+/// Encodes an arbitrary byte slice as lowercase hex (no dashes). Used for the
+/// 32-byte awards_hash in the OMEGA v2 settlement commitment message.
+fn hex_encode_bytes(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{:02x}", b)).collect()
 }
 

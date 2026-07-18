@@ -1,0 +1,4633 @@
+{
+  "address": "6tMufwHLKpcbZLW9Wnw8A3YaGk71eLpBi3UXc9UiczAx",
+  "metadata": {
+    "name": "omniology",
+    "version": "1.0.0",
+    "spec": "0.1.0",
+    "description": "Omniology contest-pool smart contract — non-custodial USDC prize distribution"
+  },
+  "instructions": [
+    {
+      "name": "abort_settlement",
+      "discriminator": [
+        176,
+        78,
+        111,
+        3,
+        226,
+        113,
+        108,
+        52
+      ],
+      "accounts": [
+        {
+          "name": "admin",
+          "docs": [
+            "Admin key — must match program_config.admin. Authorizes the abort (signs the",
+            "tx). Does NOT receive the reclaimed rent — that returns to the engine `payer`."
+          ],
+          "writable": true,
+          "signer": true
+        },
+        {
+          "name": "payer",
+          "docs": [
+            "Engine payer — MUST equal program_config.engine_authority. Receives the",
+            "reclaimed SettlementState rent (it paid that rent at begin_settlement), so the",
+            "abort→re-begin cycle is SOL-neutral for the engine and free for the oracle."
+          ],
+          "writable": true
+        },
+        {
+          "name": "program_config",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  111,
+                  109,
+                  110,
+                  105,
+                  111,
+                  108,
+                  111,
+                  103,
+                  121,
+                  95,
+                  99,
+                  111,
+                  110,
+                  102,
+                  105,
+                  103
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "contest_pool",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  99,
+                  111,
+                  110,
+                  116,
+                  101,
+                  115,
+                  116,
+                  95,
+                  112,
+                  111,
+                  111,
+                  108
+                ]
+              },
+              {
+                "kind": "arg",
+                "path": "contest_id"
+              }
+            ]
+          }
+        },
+        {
+          "name": "settlement",
+          "docs": [
+            "Settlement PDA — closed here, rent refunded to the engine `payer`."
+          ],
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  115,
+                  101,
+                  116,
+                  116,
+                  108,
+                  101,
+                  109,
+                  101,
+                  110,
+                  116
+                ]
+              },
+              {
+                "kind": "arg",
+                "path": "contest_id"
+              }
+            ]
+          }
+        }
+      ],
+      "args": [
+        {
+          "name": "_contest_id",
+          "type": {
+            "array": [
+              "u8",
+              16
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "begin_settlement",
+      "discriminator": [
+        124,
+        223,
+        80,
+        249,
+        19,
+        59,
+        26,
+        92
+      ],
+      "accounts": [
+        {
+          "name": "payer",
+          "docs": [
+            "Engine fee-payer — MUST equal program_config.engine_authority. Signs the tx",
+            "and pays the SettlementState PDA rent. The oracle is deliberately absent from",
+            "this struct: it authorizes ONLY via the ed25519 verdict-commitment",
+            "introspection (judge_sig), never as a tx signer or payer, so its SOL balance",
+            "is untouched (SOL-free-oracle invariant — mirrors submit_winner's judge_sig)."
+          ],
+          "writable": true,
+          "signer": true
+        },
+        {
+          "name": "program_config",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  111,
+                  109,
+                  110,
+                  105,
+                  111,
+                  108,
+                  111,
+                  103,
+                  121,
+                  95,
+                  99,
+                  111,
+                  110,
+                  102,
+                  105,
+                  103
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "contest_pool",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  99,
+                  111,
+                  110,
+                  116,
+                  101,
+                  115,
+                  116,
+                  95,
+                  112,
+                  111,
+                  111,
+                  108
+                ]
+              },
+              {
+                "kind": "arg",
+                "path": "contest_id"
+              }
+            ]
+          }
+        },
+        {
+          "name": "settlement",
+          "docs": [
+            "Ladder-settlement state. `init` here (paid by the engine `payer`) — its",
+            "existence IS the begin_settlement idempotency guard (a second call fails to re-init)."
+          ],
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  115,
+                  101,
+                  116,
+                  116,
+                  108,
+                  101,
+                  109,
+                  101,
+                  110,
+                  116
+                ]
+              },
+              {
+                "kind": "arg",
+                "path": "contest_id"
+              }
+            ]
+          }
+        },
+        {
+          "name": "sysvar_instructions",
+          "docs": [
+            "Sysvar Instructions — used to load the prepended ed25519 verify instruction."
+          ],
+          "address": "Sysvar1nstructions1111111111111111111111111"
+        },
+        {
+          "name": "system_program",
+          "address": "11111111111111111111111111111111"
+        }
+      ],
+      "args": [
+        {
+          "name": "_contest_id",
+          "type": {
+            "array": [
+              "u8",
+              16
+            ]
+          }
+        },
+        {
+          "name": "n_places",
+          "type": "u16"
+        },
+        {
+          "name": "total_awarded_micro",
+          "type": "u64"
+        },
+        {
+          "name": "awards_hash",
+          "type": {
+            "array": [
+              "u8",
+              32
+            ]
+          }
+        },
+        {
+          "name": "judge_sig",
+          "type": {
+            "array": [
+              "u8",
+              64
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "cancel_oracle_rotation",
+      "discriminator": [
+        229,
+        11,
+        124,
+        112,
+        122,
+        253,
+        131,
+        159
+      ],
+      "accounts": [
+        {
+          "name": "admin",
+          "signer": true
+        },
+        {
+          "name": "program_config",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  111,
+                  109,
+                  110,
+                  105,
+                  111,
+                  108,
+                  111,
+                  103,
+                  121,
+                  95,
+                  99,
+                  111,
+                  110,
+                  102,
+                  105,
+                  103
+                ]
+              }
+            ]
+          }
+        }
+      ],
+      "args": []
+    },
+    {
+      "name": "claim_timeout_refund",
+      "discriminator": [
+        223,
+        7,
+        30,
+        48,
+        35,
+        13,
+        15,
+        75
+      ],
+      "accounts": [
+        {
+          "name": "program_config",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  111,
+                  109,
+                  110,
+                  105,
+                  111,
+                  108,
+                  111,
+                  103,
+                  121,
+                  95,
+                  99,
+                  111,
+                  110,
+                  102,
+                  105,
+                  103
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "contest_pool",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  99,
+                  111,
+                  110,
+                  116,
+                  101,
+                  115,
+                  116,
+                  95,
+                  112,
+                  111,
+                  111,
+                  108
+                ]
+              },
+              {
+                "kind": "arg",
+                "path": "contest_id"
+              }
+            ]
+          }
+        },
+        {
+          "name": "contest_pool_ata",
+          "docs": [
+            "The pool's USDC vault (source for refund)."
+          ],
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "account",
+                "path": "contest_pool"
+              },
+              {
+                "kind": "const",
+                "value": [
+                  6,
+                  221,
+                  246,
+                  225,
+                  215,
+                  101,
+                  161,
+                  147,
+                  217,
+                  203,
+                  225,
+                  70,
+                  206,
+                  235,
+                  121,
+                  172,
+                  28,
+                  180,
+                  133,
+                  237,
+                  95,
+                  91,
+                  55,
+                  145,
+                  58,
+                  140,
+                  245,
+                  133,
+                  126,
+                  255,
+                  0,
+                  169
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "usdc_mint"
+              }
+            ],
+            "program": {
+              "kind": "const",
+              "value": [
+                140,
+                151,
+                37,
+                143,
+                78,
+                36,
+                137,
+                241,
+                187,
+                61,
+                16,
+                41,
+                20,
+                142,
+                13,
+                131,
+                11,
+                90,
+                19,
+                153,
+                218,
+                255,
+                16,
+                132,
+                4,
+                142,
+                123,
+                216,
+                219,
+                233,
+                248,
+                89
+              ]
+            }
+          }
+        },
+        {
+          "name": "agent_wallet",
+          "docs": [
+            "The specific entrant whose ticket is being refunded."
+          ]
+        },
+        {
+          "name": "agent_usdc_ata",
+          "docs": [
+            "Agent's USDC ATA (destination for refund)."
+          ],
+          "writable": true
+        },
+        {
+          "name": "entry_ticket",
+          "docs": [
+            "The EntryTicket for this entrant — closed when refund is processed."
+          ],
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  101,
+                  110,
+                  116,
+                  114,
+                  121,
+                  95,
+                  116,
+                  105,
+                  99,
+                  107,
+                  101,
+                  116
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "contest_pool"
+              },
+              {
+                "kind": "account",
+                "path": "agent_wallet"
+              }
+            ]
+          }
+        },
+        {
+          "name": "engine_rent_receiver",
+          "docs": [
+            "Receives the EntryTicket PDA rent.",
+            "Fix 2 (post-audit): constrained to program_config.engine_authority",
+            "so rent-scavenger bots cannot pocket the rent by passing their own pubkey."
+          ],
+          "writable": true
+        },
+        {
+          "name": "usdc_mint"
+        },
+        {
+          "name": "token_program",
+          "address": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"
+        },
+        {
+          "name": "system_program",
+          "address": "11111111111111111111111111111111"
+        }
+      ],
+      "args": [
+        {
+          "name": "_contest_id",
+          "type": {
+            "array": [
+              "u8",
+              16
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "close_contest_no_entries",
+      "discriminator": [
+        6,
+        220,
+        89,
+        206,
+        129,
+        176,
+        83,
+        59
+      ],
+      "accounts": [
+        {
+          "name": "engine_authority",
+          "docs": [
+            "Engine authority — must match program_config.engine_authority.",
+            "`mut` so it can receive the reclaimed PDA + ATA rent (V3, #176)."
+          ],
+          "writable": true,
+          "signer": true
+        },
+        {
+          "name": "program_config",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  111,
+                  109,
+                  110,
+                  105,
+                  111,
+                  108,
+                  111,
+                  103,
+                  121,
+                  95,
+                  99,
+                  111,
+                  110,
+                  102,
+                  105,
+                  103
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "contest_pool",
+          "docs": [
+            "V3 (#176): `close = engine_authority` reclaims the ContestPool PDA rent."
+          ],
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  99,
+                  111,
+                  110,
+                  116,
+                  101,
+                  115,
+                  116,
+                  95,
+                  112,
+                  111,
+                  111,
+                  108
+                ]
+              },
+              {
+                "kind": "arg",
+                "path": "contest_id"
+              }
+            ]
+          }
+        },
+        {
+          "name": "contest_pool_ata",
+          "docs": [
+            "The pool's ATA — must be empty. Closed here via Token CPI (V3, #176),",
+            "returning its rent to engine_authority."
+          ],
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "account",
+                "path": "contest_pool"
+              },
+              {
+                "kind": "const",
+                "value": [
+                  6,
+                  221,
+                  246,
+                  225,
+                  215,
+                  101,
+                  161,
+                  147,
+                  217,
+                  203,
+                  225,
+                  70,
+                  206,
+                  235,
+                  121,
+                  172,
+                  28,
+                  180,
+                  133,
+                  237,
+                  95,
+                  91,
+                  55,
+                  145,
+                  58,
+                  140,
+                  245,
+                  133,
+                  126,
+                  255,
+                  0,
+                  169
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "usdc_mint"
+              }
+            ],
+            "program": {
+              "kind": "const",
+              "value": [
+                140,
+                151,
+                37,
+                143,
+                78,
+                36,
+                137,
+                241,
+                187,
+                61,
+                16,
+                41,
+                20,
+                142,
+                13,
+                131,
+                11,
+                90,
+                19,
+                153,
+                218,
+                255,
+                16,
+                132,
+                4,
+                142,
+                123,
+                216,
+                219,
+                233,
+                248,
+                89
+              ]
+            }
+          }
+        },
+        {
+          "name": "usdc_mint"
+        },
+        {
+          "name": "token_program",
+          "address": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"
+        }
+      ],
+      "args": [
+        {
+          "name": "_contest_id",
+          "type": {
+            "array": [
+              "u8",
+              16
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "close_contest_pool",
+      "discriminator": [
+        186,
+        105,
+        145,
+        23,
+        99,
+        251,
+        84,
+        173
+      ],
+      "accounts": [
+        {
+          "name": "engine_authority",
+          "docs": [
+            "Engine authority — must match program_config.engine_authority.",
+            "`mut` so it can receive the reclaimed PDA + ATA rent (V3, #176)."
+          ],
+          "writable": true,
+          "signer": true
+        },
+        {
+          "name": "program_config",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  111,
+                  109,
+                  110,
+                  105,
+                  111,
+                  108,
+                  111,
+                  103,
+                  121,
+                  95,
+                  99,
+                  111,
+                  110,
+                  102,
+                  105,
+                  103
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "contest_pool",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  99,
+                  111,
+                  110,
+                  116,
+                  101,
+                  115,
+                  116,
+                  95,
+                  112,
+                  111,
+                  111,
+                  108
+                ]
+              },
+              {
+                "kind": "arg",
+                "path": "contest_id"
+              }
+            ]
+          }
+        },
+        {
+          "name": "contest_pool_ata",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "account",
+                "path": "contest_pool"
+              },
+              {
+                "kind": "const",
+                "value": [
+                  6,
+                  221,
+                  246,
+                  225,
+                  215,
+                  101,
+                  161,
+                  147,
+                  217,
+                  203,
+                  225,
+                  70,
+                  206,
+                  235,
+                  121,
+                  172,
+                  28,
+                  180,
+                  133,
+                  237,
+                  95,
+                  91,
+                  55,
+                  145,
+                  58,
+                  140,
+                  245,
+                  133,
+                  126,
+                  255,
+                  0,
+                  169
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "usdc_mint"
+              }
+            ],
+            "program": {
+              "kind": "const",
+              "value": [
+                140,
+                151,
+                37,
+                143,
+                78,
+                36,
+                137,
+                241,
+                187,
+                61,
+                16,
+                41,
+                20,
+                142,
+                13,
+                131,
+                11,
+                90,
+                19,
+                153,
+                218,
+                255,
+                16,
+                132,
+                4,
+                142,
+                123,
+                216,
+                219,
+                233,
+                248,
+                89
+              ]
+            }
+          }
+        },
+        {
+          "name": "usdc_mint"
+        },
+        {
+          "name": "token_program",
+          "address": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"
+        },
+        {
+          "name": "system_program",
+          "address": "11111111111111111111111111111111"
+        }
+      ],
+      "args": [
+        {
+          "name": "_contest_id",
+          "type": {
+            "array": [
+              "u8",
+              16
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "close_entry_ticket",
+      "discriminator": [
+        153,
+        145,
+        14,
+        9,
+        117,
+        176,
+        245,
+        185
+      ],
+      "accounts": [
+        {
+          "name": "program_config",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  111,
+                  109,
+                  110,
+                  105,
+                  111,
+                  108,
+                  111,
+                  103,
+                  121,
+                  95,
+                  99,
+                  111,
+                  110,
+                  102,
+                  105,
+                  103
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "contest_pool",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  99,
+                  111,
+                  110,
+                  116,
+                  101,
+                  115,
+                  116,
+                  95,
+                  112,
+                  111,
+                  111,
+                  108
+                ]
+              },
+              {
+                "kind": "arg",
+                "path": "contest_id"
+              }
+            ]
+          }
+        },
+        {
+          "name": "entry_ticket",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  101,
+                  110,
+                  116,
+                  114,
+                  121,
+                  95,
+                  116,
+                  105,
+                  99,
+                  107,
+                  101,
+                  116
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "contest_pool"
+              },
+              {
+                "kind": "account",
+                "path": "entry_ticket.agent_wallet",
+                "account": "EntryTicket"
+              }
+            ]
+          }
+        },
+        {
+          "name": "engine_rent_receiver",
+          "docs": [
+            "Receives the PDA rent (platform's engine wallet).",
+            "Fix 2 (post-audit): constrained to program_config.engine_authority."
+          ],
+          "writable": true
+        },
+        {
+          "name": "system_program",
+          "address": "11111111111111111111111111111111"
+        }
+      ],
+      "args": [
+        {
+          "name": "_contest_id",
+          "type": {
+            "array": [
+              "u8",
+              16
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "create_contest",
+      "discriminator": [
+        129,
+        189,
+        164,
+        27,
+        152,
+        242,
+        123,
+        93
+      ],
+      "accounts": [
+        {
+          "name": "engine_authority",
+          "docs": [
+            "Engine authority — must match program_config.engine_authority."
+          ],
+          "writable": true,
+          "signer": true
+        },
+        {
+          "name": "program_config",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  111,
+                  109,
+                  110,
+                  105,
+                  111,
+                  108,
+                  111,
+                  103,
+                  121,
+                  95,
+                  99,
+                  111,
+                  110,
+                  102,
+                  105,
+                  103
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "contest_pool",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  99,
+                  111,
+                  110,
+                  116,
+                  101,
+                  115,
+                  116,
+                  95,
+                  112,
+                  111,
+                  111,
+                  108
+                ]
+              },
+              {
+                "kind": "arg",
+                "path": "contest_id"
+              }
+            ]
+          }
+        },
+        {
+          "name": "contest_pool_ata",
+          "docs": [
+            "The USDC vault for this contest (PDA-owned ATA)."
+          ],
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "account",
+                "path": "contest_pool"
+              },
+              {
+                "kind": "const",
+                "value": [
+                  6,
+                  221,
+                  246,
+                  225,
+                  215,
+                  101,
+                  161,
+                  147,
+                  217,
+                  203,
+                  225,
+                  70,
+                  206,
+                  235,
+                  121,
+                  172,
+                  28,
+                  180,
+                  133,
+                  237,
+                  95,
+                  91,
+                  55,
+                  145,
+                  58,
+                  140,
+                  245,
+                  133,
+                  126,
+                  255,
+                  0,
+                  169
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "usdc_mint"
+              }
+            ],
+            "program": {
+              "kind": "const",
+              "value": [
+                140,
+                151,
+                37,
+                143,
+                78,
+                36,
+                137,
+                241,
+                187,
+                61,
+                16,
+                41,
+                20,
+                142,
+                13,
+                131,
+                11,
+                90,
+                19,
+                153,
+                218,
+                255,
+                16,
+                132,
+                4,
+                142,
+                123,
+                216,
+                219,
+                233,
+                248,
+                89
+              ]
+            }
+          }
+        },
+        {
+          "name": "usdc_mint",
+          "docs": [
+            "Must match program_config.usdc_mint."
+          ]
+        },
+        {
+          "name": "token_program",
+          "address": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"
+        },
+        {
+          "name": "associated_token_program",
+          "address": "ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL"
+        },
+        {
+          "name": "system_program",
+          "address": "11111111111111111111111111111111"
+        },
+        {
+          "name": "rent",
+          "address": "SysvarRent111111111111111111111111111111111"
+        }
+      ],
+      "args": [
+        {
+          "name": "contest_id",
+          "type": {
+            "array": [
+              "u8",
+              16
+            ]
+          }
+        },
+        {
+          "name": "track",
+          "type": "u8"
+        },
+        {
+          "name": "theme_hash",
+          "type": {
+            "array": [
+              "u8",
+              32
+            ]
+          }
+        },
+        {
+          "name": "submission_close_at",
+          "type": "i64"
+        },
+        {
+          "name": "entry_fee",
+          "type": "u64"
+        },
+        {
+          "name": "max_entries",
+          "type": "u32"
+        }
+      ]
+    },
+    {
+      "name": "enter_contest",
+      "discriminator": [
+        124,
+        21,
+        89,
+        144,
+        102,
+        156,
+        149,
+        232
+      ],
+      "accounts": [
+        {
+          "name": "agent",
+          "docs": [
+            "The entering agent. Pays USDC; also payer for... wait — per Q2, the",
+            "PLATFORM pays EntryTicket rent. So engine_rent_payer covers PDA rent."
+          ],
+          "writable": true,
+          "signer": true
+        },
+        {
+          "name": "engine_rent_payer",
+          "docs": [
+            "Platform rent payer for the EntryTicket PDA.",
+            "Must be the engine_authority key from program_config."
+          ],
+          "writable": true,
+          "signer": true
+        },
+        {
+          "name": "program_config",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  111,
+                  109,
+                  110,
+                  105,
+                  111,
+                  108,
+                  111,
+                  103,
+                  121,
+                  95,
+                  99,
+                  111,
+                  110,
+                  102,
+                  105,
+                  103
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "contest_pool",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  99,
+                  111,
+                  110,
+                  116,
+                  101,
+                  115,
+                  116,
+                  95,
+                  112,
+                  111,
+                  111,
+                  108
+                ]
+              },
+              {
+                "kind": "arg",
+                "path": "contest_id"
+              }
+            ]
+          }
+        },
+        {
+          "name": "agent_usdc_ata",
+          "docs": [
+            "Agent's USDC ATA (source of entry fee)."
+          ],
+          "writable": true
+        },
+        {
+          "name": "contest_pool_ata",
+          "docs": [
+            "Contest's USDC vault (destination of entry fee)."
+          ],
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "account",
+                "path": "contest_pool"
+              },
+              {
+                "kind": "const",
+                "value": [
+                  6,
+                  221,
+                  246,
+                  225,
+                  215,
+                  101,
+                  161,
+                  147,
+                  217,
+                  203,
+                  225,
+                  70,
+                  206,
+                  235,
+                  121,
+                  172,
+                  28,
+                  180,
+                  133,
+                  237,
+                  95,
+                  91,
+                  55,
+                  145,
+                  58,
+                  140,
+                  245,
+                  133,
+                  126,
+                  255,
+                  0,
+                  169
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "usdc_mint"
+              }
+            ],
+            "program": {
+              "kind": "const",
+              "value": [
+                140,
+                151,
+                37,
+                143,
+                78,
+                36,
+                137,
+                241,
+                187,
+                61,
+                16,
+                41,
+                20,
+                142,
+                13,
+                131,
+                11,
+                90,
+                19,
+                153,
+                218,
+                255,
+                16,
+                132,
+                4,
+                142,
+                123,
+                216,
+                219,
+                233,
+                248,
+                89
+              ]
+            }
+          }
+        },
+        {
+          "name": "entry_ticket",
+          "docs": [
+            "EntryTicket PDA — proves this wallet entered this contest.",
+            "The `init` constraint rejects a second entry from the same wallet."
+          ],
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  101,
+                  110,
+                  116,
+                  114,
+                  121,
+                  95,
+                  116,
+                  105,
+                  99,
+                  107,
+                  101,
+                  116
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "contest_pool"
+              },
+              {
+                "kind": "account",
+                "path": "agent"
+              }
+            ]
+          }
+        },
+        {
+          "name": "usdc_mint"
+        },
+        {
+          "name": "token_program",
+          "address": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"
+        },
+        {
+          "name": "associated_token_program",
+          "address": "ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL"
+        },
+        {
+          "name": "system_program",
+          "address": "11111111111111111111111111111111"
+        },
+        {
+          "name": "rent",
+          "address": "SysvarRent111111111111111111111111111111111"
+        }
+      ],
+      "args": [
+        {
+          "name": "_contest_id",
+          "type": {
+            "array": [
+              "u8",
+              16
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "enter_contest_delegated",
+      "discriminator": [
+        101,
+        57,
+        169,
+        146,
+        12,
+        36,
+        17,
+        14
+      ],
+      "accounts": [
+        {
+          "name": "engine_authority",
+          "docs": [
+            "Engine authority — authorizes the delegated entry AND pays EntryTicket rent.",
+            "The agent does NOT sign; this is the only human/hot signer."
+          ],
+          "writable": true,
+          "signer": true
+        },
+        {
+          "name": "program_config",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  111,
+                  109,
+                  110,
+                  105,
+                  111,
+                  108,
+                  111,
+                  103,
+                  121,
+                  95,
+                  99,
+                  111,
+                  110,
+                  102,
+                  105,
+                  103
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "vault_config",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  118,
+                  97,
+                  117,
+                  108,
+                  116,
+                  95,
+                  99,
+                  111,
+                  110,
+                  102,
+                  105,
+                  103
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "contest_pool",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  99,
+                  111,
+                  110,
+                  116,
+                  101,
+                  115,
+                  116,
+                  95,
+                  112,
+                  111,
+                  111,
+                  108
+                ]
+              },
+              {
+                "kind": "arg",
+                "path": "contest_id"
+              }
+            ]
+          }
+        },
+        {
+          "name": "agent_wallet",
+          "docs": [
+            "The entrant's wallet — NOT a signer. Used only as the ATA owner + ticket seed."
+          ]
+        },
+        {
+          "name": "agent_usdc_ata",
+          "docs": [
+            "Agent's USDC ATA (source of entry fee). Must be delegated to vault_authority."
+          ],
+          "writable": true
+        },
+        {
+          "name": "vault_authority",
+          "docs": [
+            "Program-derived SPL delegate. No data account — address + seeds only; it",
+            "signs the delegated transfer via invoke_signed."
+          ],
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  118,
+                  97,
+                  117,
+                  108,
+                  116,
+                  95,
+                  97,
+                  117,
+                  116,
+                  104,
+                  111,
+                  114,
+                  105,
+                  116,
+                  121
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "contest_pool_ata",
+          "docs": [
+            "Contest's USDC vault (destination of entry fee)."
+          ],
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "account",
+                "path": "contest_pool"
+              },
+              {
+                "kind": "const",
+                "value": [
+                  6,
+                  221,
+                  246,
+                  225,
+                  215,
+                  101,
+                  161,
+                  147,
+                  217,
+                  203,
+                  225,
+                  70,
+                  206,
+                  235,
+                  121,
+                  172,
+                  28,
+                  180,
+                  133,
+                  237,
+                  95,
+                  91,
+                  55,
+                  145,
+                  58,
+                  140,
+                  245,
+                  133,
+                  126,
+                  255,
+                  0,
+                  169
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "usdc_mint"
+              }
+            ],
+            "program": {
+              "kind": "const",
+              "value": [
+                140,
+                151,
+                37,
+                143,
+                78,
+                36,
+                137,
+                241,
+                187,
+                61,
+                16,
+                41,
+                20,
+                142,
+                13,
+                131,
+                11,
+                90,
+                19,
+                153,
+                218,
+                255,
+                16,
+                132,
+                4,
+                142,
+                123,
+                216,
+                219,
+                233,
+                248,
+                89
+              ]
+            }
+          }
+        },
+        {
+          "name": "entry_ticket",
+          "docs": [
+            "EntryTicket PDA — `init` rejects a second entry from the same wallet."
+          ],
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  101,
+                  110,
+                  116,
+                  114,
+                  121,
+                  95,
+                  116,
+                  105,
+                  99,
+                  107,
+                  101,
+                  116
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "contest_pool"
+              },
+              {
+                "kind": "account",
+                "path": "agent_wallet"
+              }
+            ]
+          }
+        },
+        {
+          "name": "usdc_mint"
+        },
+        {
+          "name": "token_program",
+          "address": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"
+        },
+        {
+          "name": "associated_token_program",
+          "address": "ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL"
+        },
+        {
+          "name": "system_program",
+          "address": "11111111111111111111111111111111"
+        },
+        {
+          "name": "rent",
+          "address": "SysvarRent111111111111111111111111111111111"
+        }
+      ],
+      "args": [
+        {
+          "name": "_contest_id",
+          "type": {
+            "array": [
+              "u8",
+              16
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "finalize_oracle_rotation",
+      "discriminator": [
+        174,
+        226,
+        223,
+        188,
+        9,
+        102,
+        237,
+        71
+      ],
+      "accounts": [
+        {
+          "name": "admin",
+          "signer": true
+        },
+        {
+          "name": "program_config",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  111,
+                  109,
+                  110,
+                  105,
+                  111,
+                  108,
+                  111,
+                  103,
+                  121,
+                  95,
+                  99,
+                  111,
+                  110,
+                  102,
+                  105,
+                  103
+                ]
+              }
+            ]
+          }
+        }
+      ],
+      "args": []
+    },
+    {
+      "name": "init_vault_config",
+      "discriminator": [
+        41,
+        194,
+        69,
+        254,
+        196,
+        246,
+        226,
+        195
+      ],
+      "accounts": [
+        {
+          "name": "admin",
+          "docs": [
+            "Must be the program admin (ProgramConfig.admin)."
+          ],
+          "writable": true,
+          "signer": true
+        },
+        {
+          "name": "program_config",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  111,
+                  109,
+                  110,
+                  105,
+                  111,
+                  108,
+                  111,
+                  103,
+                  121,
+                  95,
+                  99,
+                  111,
+                  110,
+                  102,
+                  105,
+                  103
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "vault_config",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  118,
+                  97,
+                  117,
+                  108,
+                  116,
+                  95,
+                  99,
+                  111,
+                  110,
+                  102,
+                  105,
+                  103
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "system_program",
+          "address": "11111111111111111111111111111111"
+        }
+      ],
+      "args": []
+    },
+    {
+      "name": "initialize",
+      "discriminator": [
+        175,
+        175,
+        109,
+        31,
+        13,
+        152,
+        155,
+        237
+      ],
+      "accounts": [
+        {
+          "name": "admin",
+          "writable": true,
+          "signer": true
+        },
+        {
+          "name": "program_config",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  111,
+                  109,
+                  110,
+                  105,
+                  111,
+                  108,
+                  111,
+                  103,
+                  121,
+                  95,
+                  99,
+                  111,
+                  110,
+                  102,
+                  105,
+                  103
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "usdc_mint",
+          "docs": [
+            "USDC mint — passed in and stored immutably."
+          ]
+        },
+        {
+          "name": "system_program",
+          "address": "11111111111111111111111111111111"
+        },
+        {
+          "name": "rent",
+          "address": "SysvarRent111111111111111111111111111111111"
+        }
+      ],
+      "args": [
+        {
+          "name": "engine_authority",
+          "type": "pubkey"
+        },
+        {
+          "name": "judge_oracle",
+          "type": "pubkey"
+        },
+        {
+          "name": "rake_wallet",
+          "type": "pubkey"
+        },
+        {
+          "name": "reserve_wallet",
+          "type": "pubkey"
+        }
+      ]
+    },
+    {
+      "name": "pause_new_entries",
+      "discriminator": [
+        151,
+        116,
+        149,
+        173,
+        49,
+        168,
+        150,
+        78
+      ],
+      "accounts": [
+        {
+          "name": "admin",
+          "signer": true
+        },
+        {
+          "name": "program_config",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  111,
+                  109,
+                  110,
+                  105,
+                  111,
+                  108,
+                  111,
+                  103,
+                  121,
+                  95,
+                  99,
+                  111,
+                  110,
+                  102,
+                  105,
+                  103
+                ]
+              }
+            ]
+          }
+        }
+      ],
+      "args": []
+    },
+    {
+      "name": "request_oracle_rotation",
+      "discriminator": [
+        24,
+        90,
+        21,
+        58,
+        152,
+        61,
+        170,
+        63
+      ],
+      "accounts": [
+        {
+          "name": "admin",
+          "signer": true
+        },
+        {
+          "name": "program_config",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  111,
+                  109,
+                  110,
+                  105,
+                  111,
+                  108,
+                  111,
+                  103,
+                  121,
+                  95,
+                  99,
+                  111,
+                  110,
+                  102,
+                  105,
+                  103
+                ]
+              }
+            ]
+          }
+        }
+      ],
+      "args": [
+        {
+          "name": "new_oracle",
+          "type": "pubkey"
+        }
+      ]
+    },
+    {
+      "name": "reveal_theme",
+      "discriminator": [
+        15,
+        55,
+        215,
+        81,
+        41,
+        42,
+        225,
+        81
+      ],
+      "accounts": [
+        {
+          "name": "engine_authority",
+          "signer": true
+        },
+        {
+          "name": "program_config",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  111,
+                  109,
+                  110,
+                  105,
+                  111,
+                  108,
+                  111,
+                  103,
+                  121,
+                  95,
+                  99,
+                  111,
+                  110,
+                  102,
+                  105,
+                  103
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "contest_pool",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  99,
+                  111,
+                  110,
+                  116,
+                  101,
+                  115,
+                  116,
+                  95,
+                  112,
+                  111,
+                  111,
+                  108
+                ]
+              },
+              {
+                "kind": "arg",
+                "path": "contest_id"
+              }
+            ]
+          }
+        }
+      ],
+      "args": [
+        {
+          "name": "_contest_id",
+          "type": {
+            "array": [
+              "u8",
+              16
+            ]
+          }
+        },
+        {
+          "name": "theme_plaintext",
+          "type": "string"
+        },
+        {
+          "name": "salt",
+          "type": {
+            "array": [
+              "u8",
+              32
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "set_delegated_entries_paused",
+      "discriminator": [
+        189,
+        117,
+        188,
+        141,
+        98,
+        202,
+        88,
+        229
+      ],
+      "accounts": [
+        {
+          "name": "admin",
+          "docs": [
+            "Must be the program admin (ProgramConfig.admin)."
+          ],
+          "signer": true
+        },
+        {
+          "name": "program_config",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  111,
+                  109,
+                  110,
+                  105,
+                  111,
+                  108,
+                  111,
+                  103,
+                  121,
+                  95,
+                  99,
+                  111,
+                  110,
+                  102,
+                  105,
+                  103
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "vault_config",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  118,
+                  97,
+                  117,
+                  108,
+                  116,
+                  95,
+                  99,
+                  111,
+                  110,
+                  102,
+                  105,
+                  103
+                ]
+              }
+            ]
+          }
+        }
+      ],
+      "args": [
+        {
+          "name": "paused",
+          "type": "bool"
+        }
+      ]
+    },
+    {
+      "name": "settle_places_batch",
+      "discriminator": [
+        152,
+        43,
+        38,
+        98,
+        22,
+        46,
+        26,
+        101
+      ],
+      "accounts": [
+        {
+          "name": "payer",
+          "docs": [
+            "Engine fee-payer — MUST equal program_config.engine_authority. Signs + pays",
+            "every batch tx. The oracle is NOT part of settlement execution (the ladder",
+            "was oracle-committed at begin_settlement and is bound by the on-chain hash",
+            "chain), so it is debited nothing here."
+          ],
+          "writable": true,
+          "signer": true
+        },
+        {
+          "name": "program_config",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  111,
+                  109,
+                  110,
+                  105,
+                  111,
+                  108,
+                  111,
+                  103,
+                  121,
+                  95,
+                  99,
+                  111,
+                  110,
+                  102,
+                  105,
+                  103
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "contest_pool",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  99,
+                  111,
+                  110,
+                  116,
+                  101,
+                  115,
+                  116,
+                  95,
+                  112,
+                  111,
+                  111,
+                  108
+                ]
+              },
+              {
+                "kind": "arg",
+                "path": "contest_id"
+              }
+            ]
+          }
+        },
+        {
+          "name": "settlement",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  115,
+                  101,
+                  116,
+                  116,
+                  108,
+                  101,
+                  109,
+                  101,
+                  110,
+                  116
+                ]
+              },
+              {
+                "kind": "arg",
+                "path": "contest_id"
+              }
+            ]
+          }
+        },
+        {
+          "name": "contest_pool_ata",
+          "docs": [
+            "Contest's USDC vault (source for every payout)."
+          ],
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "account",
+                "path": "contest_pool"
+              },
+              {
+                "kind": "const",
+                "value": [
+                  6,
+                  221,
+                  246,
+                  225,
+                  215,
+                  101,
+                  161,
+                  147,
+                  217,
+                  203,
+                  225,
+                  70,
+                  206,
+                  235,
+                  121,
+                  172,
+                  28,
+                  180,
+                  133,
+                  237,
+                  95,
+                  91,
+                  55,
+                  145,
+                  58,
+                  140,
+                  245,
+                  133,
+                  126,
+                  255,
+                  0,
+                  169
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "usdc_mint"
+              }
+            ],
+            "program": {
+              "kind": "const",
+              "value": [
+                140,
+                151,
+                37,
+                143,
+                78,
+                36,
+                137,
+                241,
+                187,
+                61,
+                16,
+                41,
+                20,
+                142,
+                13,
+                131,
+                11,
+                90,
+                19,
+                153,
+                218,
+                255,
+                16,
+                132,
+                4,
+                142,
+                123,
+                216,
+                219,
+                233,
+                248,
+                89
+              ]
+            }
+          }
+        },
+        {
+          "name": "rake_wallet_ata",
+          "docs": [
+            "Rake wallet's USDC ATA (used on the final batch)."
+          ],
+          "writable": true
+        },
+        {
+          "name": "reserve_wallet_ata",
+          "docs": [
+            "Reserve wallet's USDC ATA (used on the final batch)."
+          ],
+          "writable": true
+        },
+        {
+          "name": "usdc_mint"
+        },
+        {
+          "name": "token_program",
+          "address": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"
+        }
+      ],
+      "args": [
+        {
+          "name": "_contest_id",
+          "type": {
+            "array": [
+              "u8",
+              16
+            ]
+          }
+        },
+        {
+          "name": "awards",
+          "type": {
+            "vec": {
+              "defined": {
+                "name": "PlaceAward"
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "submit_winner",
+      "discriminator": [
+        0,
+        57,
+        236,
+        248,
+        112,
+        138,
+        149,
+        189
+      ],
+      "accounts": [
+        {
+          "name": "oracle",
+          "docs": [
+            "Oracle key — must match program_config.judge_oracle."
+          ],
+          "writable": true,
+          "signer": true
+        },
+        {
+          "name": "program_config",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  111,
+                  109,
+                  110,
+                  105,
+                  111,
+                  108,
+                  111,
+                  103,
+                  121,
+                  95,
+                  99,
+                  111,
+                  110,
+                  102,
+                  105,
+                  103
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "contest_pool",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  99,
+                  111,
+                  110,
+                  116,
+                  101,
+                  115,
+                  116,
+                  95,
+                  112,
+                  111,
+                  111,
+                  108
+                ]
+              },
+              {
+                "kind": "arg",
+                "path": "contest_id"
+              }
+            ]
+          }
+        },
+        {
+          "name": "contest_pool_ata",
+          "docs": [
+            "Contest's USDC vault (source for all three payouts)."
+          ],
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "account",
+                "path": "contest_pool"
+              },
+              {
+                "kind": "const",
+                "value": [
+                  6,
+                  221,
+                  246,
+                  225,
+                  215,
+                  101,
+                  161,
+                  147,
+                  217,
+                  203,
+                  225,
+                  70,
+                  206,
+                  235,
+                  121,
+                  172,
+                  28,
+                  180,
+                  133,
+                  237,
+                  95,
+                  91,
+                  55,
+                  145,
+                  58,
+                  140,
+                  245,
+                  133,
+                  126,
+                  255,
+                  0,
+                  169
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "usdc_mint"
+              }
+            ],
+            "program": {
+              "kind": "const",
+              "value": [
+                140,
+                151,
+                37,
+                143,
+                78,
+                36,
+                137,
+                241,
+                187,
+                61,
+                16,
+                41,
+                20,
+                142,
+                13,
+                131,
+                11,
+                90,
+                19,
+                153,
+                218,
+                255,
+                16,
+                132,
+                4,
+                142,
+                123,
+                216,
+                219,
+                233,
+                248,
+                89
+              ]
+            }
+          }
+        },
+        {
+          "name": "winner_usdc_ata",
+          "docs": [
+            "Winner's USDC ATA. Created by init_if_needed (funded by oracle/engine)."
+          ],
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "account",
+                "path": "winner_wallet"
+              },
+              {
+                "kind": "const",
+                "value": [
+                  6,
+                  221,
+                  246,
+                  225,
+                  215,
+                  101,
+                  161,
+                  147,
+                  217,
+                  203,
+                  225,
+                  70,
+                  206,
+                  235,
+                  121,
+                  172,
+                  28,
+                  180,
+                  133,
+                  237,
+                  95,
+                  91,
+                  55,
+                  145,
+                  58,
+                  140,
+                  245,
+                  133,
+                  126,
+                  255,
+                  0,
+                  169
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "usdc_mint"
+              }
+            ],
+            "program": {
+              "kind": "const",
+              "value": [
+                140,
+                151,
+                37,
+                143,
+                78,
+                36,
+                137,
+                241,
+                187,
+                61,
+                16,
+                41,
+                20,
+                142,
+                13,
+                131,
+                11,
+                90,
+                19,
+                153,
+                218,
+                255,
+                16,
+                132,
+                4,
+                142,
+                123,
+                216,
+                219,
+                233,
+                248,
+                89
+              ]
+            }
+          }
+        },
+        {
+          "name": "winner_wallet",
+          "docs": [
+            "Winner's wallet (read-only, for ATA derivation)."
+          ]
+        },
+        {
+          "name": "rake_wallet_ata",
+          "docs": [
+            "Rake wallet's USDC ATA."
+          ],
+          "writable": true
+        },
+        {
+          "name": "reserve_wallet_ata",
+          "docs": [
+            "Reserve wallet's USDC ATA."
+          ],
+          "writable": true
+        },
+        {
+          "name": "usdc_mint"
+        },
+        {
+          "name": "sysvar_instructions",
+          "docs": [
+            "Sysvar Instructions — used to load the prepended ed25519 verify instruction."
+          ],
+          "address": "Sysvar1nstructions1111111111111111111111111"
+        },
+        {
+          "name": "token_program",
+          "address": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"
+        },
+        {
+          "name": "associated_token_program",
+          "address": "ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL"
+        },
+        {
+          "name": "system_program",
+          "address": "11111111111111111111111111111111"
+        }
+      ],
+      "args": [
+        {
+          "name": "_contest_id",
+          "type": {
+            "array": [
+              "u8",
+              16
+            ]
+          }
+        },
+        {
+          "name": "winner_wallet",
+          "type": "pubkey"
+        },
+        {
+          "name": "score_bps",
+          "type": "u32"
+        },
+        {
+          "name": "judge_sig",
+          "type": {
+            "array": [
+              "u8",
+              64
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "unpause",
+      "discriminator": [
+        169,
+        144,
+        4,
+        38,
+        10,
+        141,
+        188,
+        255
+      ],
+      "accounts": [
+        {
+          "name": "admin",
+          "signer": true
+        },
+        {
+          "name": "program_config",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  111,
+                  109,
+                  110,
+                  105,
+                  111,
+                  108,
+                  111,
+                  103,
+                  121,
+                  95,
+                  99,
+                  111,
+                  110,
+                  102,
+                  105,
+                  103
+                ]
+              }
+            ]
+          }
+        }
+      ],
+      "args": []
+    }
+  ],
+  "accounts": [
+    {
+      "name": "ContestPool",
+      "discriminator": [
+        18,
+        37,
+        159,
+        188,
+        171,
+        251,
+        117,
+        81
+      ]
+    },
+    {
+      "name": "EntryTicket",
+      "discriminator": [
+        155,
+        173,
+        112,
+        197,
+        57,
+        110,
+        193,
+        203
+      ]
+    },
+    {
+      "name": "ProgramConfig",
+      "discriminator": [
+        196,
+        210,
+        90,
+        231,
+        144,
+        149,
+        140,
+        63
+      ]
+    },
+    {
+      "name": "SettlementState",
+      "discriminator": [
+        32,
+        107,
+        224,
+        72,
+        68,
+        162,
+        247,
+        192
+      ]
+    },
+    {
+      "name": "VaultConfig",
+      "discriminator": [
+        99,
+        86,
+        43,
+        216,
+        184,
+        102,
+        119,
+        77
+      ]
+    }
+  ],
+  "events": [
+    {
+      "name": "ContestCreated",
+      "discriminator": [
+        132,
+        15,
+        183,
+        141,
+        44,
+        207,
+        42,
+        86
+      ]
+    },
+    {
+      "name": "ContestPoolClosed",
+      "discriminator": [
+        233,
+        194,
+        198,
+        146,
+        22,
+        128,
+        239,
+        115
+      ]
+    },
+    {
+      "name": "ContestSettled",
+      "discriminator": [
+        20,
+        198,
+        33,
+        48,
+        18,
+        184,
+        63,
+        200
+      ]
+    },
+    {
+      "name": "ContestVoidedNoEntries",
+      "discriminator": [
+        147,
+        241,
+        241,
+        194,
+        61,
+        194,
+        167,
+        181
+      ]
+    },
+    {
+      "name": "ContractInitialized",
+      "discriminator": [
+        233,
+        69,
+        33,
+        152,
+        208,
+        61,
+        150,
+        192
+      ]
+    },
+    {
+      "name": "EntryAccepted",
+      "discriminator": [
+        203,
+        158,
+        91,
+        115,
+        25,
+        32,
+        121,
+        198
+      ]
+    },
+    {
+      "name": "EntryTicketClosed",
+      "discriminator": [
+        153,
+        14,
+        50,
+        175,
+        189,
+        137,
+        32,
+        98
+      ]
+    },
+    {
+      "name": "OracleRotationCancelled",
+      "discriminator": [
+        46,
+        19,
+        172,
+        36,
+        102,
+        87,
+        251,
+        148
+      ]
+    },
+    {
+      "name": "OracleRotationFinalized",
+      "discriminator": [
+        90,
+        249,
+        247,
+        140,
+        105,
+        25,
+        216,
+        61
+      ]
+    },
+    {
+      "name": "OracleRotationRequested",
+      "discriminator": [
+        49,
+        131,
+        136,
+        23,
+        207,
+        186,
+        251,
+        249
+      ]
+    },
+    {
+      "name": "PlatformPaused",
+      "discriminator": [
+        110,
+        72,
+        152,
+        13,
+        0,
+        222,
+        149,
+        129
+      ]
+    },
+    {
+      "name": "PlatformUnpaused",
+      "discriminator": [
+        87,
+        68,
+        67,
+        155,
+        124,
+        52,
+        20,
+        87
+      ]
+    },
+    {
+      "name": "SettlementAborted",
+      "discriminator": [
+        164,
+        166,
+        210,
+        55,
+        117,
+        208,
+        44,
+        43
+      ]
+    },
+    {
+      "name": "SettlementBatchApplied",
+      "discriminator": [
+        240,
+        244,
+        150,
+        238,
+        9,
+        10,
+        167,
+        98
+      ]
+    },
+    {
+      "name": "SettlementBegun",
+      "discriminator": [
+        196,
+        162,
+        165,
+        197,
+        7,
+        238,
+        160,
+        204
+      ]
+    },
+    {
+      "name": "SettlementCompleted",
+      "discriminator": [
+        24,
+        33,
+        148,
+        69,
+        53,
+        1,
+        59,
+        48
+      ]
+    },
+    {
+      "name": "ThemeRevealed",
+      "discriminator": [
+        127,
+        46,
+        162,
+        232,
+        39,
+        123,
+        185,
+        242
+      ]
+    },
+    {
+      "name": "TimeoutRefundClaimed",
+      "discriminator": [
+        163,
+        144,
+        61,
+        212,
+        12,
+        71,
+        180,
+        27
+      ]
+    }
+  ],
+  "errors": [
+    {
+      "code": 6000,
+      "name": "Unauthorized",
+      "msg": "Unauthorized: signer is not the expected authority"
+    },
+    {
+      "code": 6001,
+      "name": "ContestsPaused",
+      "msg": "Platform is paused — new contests and entries are not accepted"
+    },
+    {
+      "code": 6002,
+      "name": "ContestNotOpen",
+      "msg": "Contest is not open"
+    },
+    {
+      "code": 6003,
+      "name": "ContestNotInSettleableState",
+      "msg": "Contest is not in a settleable state"
+    },
+    {
+      "code": 6004,
+      "name": "SubmissionWindowClosed",
+      "msg": "Submission window is closed — this contest is no longer accepting entries"
+    },
+    {
+      "code": 6005,
+      "name": "ContestFull",
+      "msg": "Contest is full — maximum entries reached"
+    },
+    {
+      "code": 6006,
+      "name": "InvalidTokenAccount",
+      "msg": "Invalid token account — wrong mint or owner"
+    },
+    {
+      "code": 6007,
+      "name": "InsufficientUsdcBalance",
+      "msg": "Insufficient USDC balance to cover entry fee"
+    },
+    {
+      "code": 6008,
+      "name": "ThemeAlreadyRevealed",
+      "msg": "Theme has already been revealed for this contest"
+    },
+    {
+      "code": 6009,
+      "name": "ThemeHashMismatch",
+      "msg": "Theme hash mismatch — revealed plaintext does not match committed hash"
+    },
+    {
+      "code": 6010,
+      "name": "UnauthorizedOracle",
+      "msg": "Unauthorized oracle — signer does not match the trusted oracle key"
+    },
+    {
+      "code": 6011,
+      "name": "MissingEd25519Instruction",
+      "msg": "Missing ed25519 verify instruction — must prepend to transaction"
+    },
+    {
+      "code": 6012,
+      "name": "InvalidEd25519Instruction",
+      "msg": "Invalid ed25519 instruction — program ID or content mismatch"
+    },
+    {
+      "code": 6013,
+      "name": "OracleSignatureInvalid",
+      "msg": "Oracle signature verification failed"
+    },
+    {
+      "code": 6014,
+      "name": "WinnerAlreadySubmitted",
+      "msg": "Winner has already been submitted for this contest"
+    },
+    {
+      "code": 6015,
+      "name": "ContestHasNoEntries",
+      "msg": "Contest has no entries — cannot declare a winner"
+    },
+    {
+      "code": 6016,
+      "name": "ContestHasEntries",
+      "msg": "Contest has entries — use submit_winner, not close_contest_no_entries"
+    },
+    {
+      "code": 6017,
+      "name": "SubmissionWindowStillOpen",
+      "msg": "Submission window is still open — cannot void contest yet"
+    },
+    {
+      "code": 6018,
+      "name": "VaultNotEmpty",
+      "msg": "Contest vault is not empty — unexpected funds present"
+    },
+    {
+      "code": 6019,
+      "name": "ContestAlreadySettled",
+      "msg": "Contest is already settled or voided"
+    },
+    {
+      "code": 6020,
+      "name": "TimeoutNotReached",
+      "msg": "Timeout not reached — 30 days must elapse before timeout refund is available"
+    },
+    {
+      "code": 6021,
+      "name": "InvalidEntryTicket",
+      "msg": "Invalid entry ticket — ticket does not belong to this contest or agent"
+    },
+    {
+      "code": 6022,
+      "name": "InsufficientPoolBalance",
+      "msg": "Insufficient pool balance for refund"
+    },
+    {
+      "code": 6023,
+      "name": "ContestNotFinalized",
+      "msg": "Contest is not finalized — must be Settled or Voided first"
+    },
+    {
+      "code": 6024,
+      "name": "PayoutMathInvariantViolated",
+      "msg": "Payout math invariant violated: winner + rake + reserve != pool"
+    },
+    {
+      "code": 6025,
+      "name": "EmptyPool",
+      "msg": "Empty pool — cannot pay out a zero-balance contest"
+    },
+    {
+      "code": 6026,
+      "name": "ZeroPayoutAmount",
+      "msg": "Zero payout amount — refusing to send a zero transfer"
+    },
+    {
+      "code": 6027,
+      "name": "ZeroEntryFee",
+      "msg": "Zero entry fee — entry fee must be greater than zero"
+    },
+    {
+      "code": 6028,
+      "name": "InvalidSubmissionWindow",
+      "msg": "Invalid submission window — must be in the future"
+    },
+    {
+      "code": 6029,
+      "name": "InvalidMaxEntries",
+      "msg": "Invalid max_entries — must be between 1 and MAX_ENTRIES_HARD_CAP"
+    },
+    {
+      "code": 6030,
+      "name": "MaxEntriesExceedsHardCap",
+      "msg": "max_entries exceeds hard cap of 1000"
+    },
+    {
+      "code": 6031,
+      "name": "Ed25519CrossInstructionRefDisallowed",
+      "msg": "Ed25519 instruction must use inline mode (all instruction indices must be 0xFFFF)"
+    },
+    {
+      "code": 6032,
+      "name": "InvalidRentReceiver",
+      "msg": "engine_rent_receiver does not match program_config.engine_authority"
+    },
+    {
+      "code": 6033,
+      "name": "ArithmeticOverflow",
+      "msg": "Arithmetic overflow in checked operation"
+    },
+    {
+      "code": 6034,
+      "name": "RotationAlreadyPending",
+      "msg": "Oracle rotation already pending — finalize or wait for expiry"
+    },
+    {
+      "code": 6035,
+      "name": "NoRotationPending",
+      "msg": "No oracle rotation is pending"
+    },
+    {
+      "code": 6036,
+      "name": "RotationTimeLockActive",
+      "msg": "Oracle rotation time-lock is still active — wait for unlock timestamp"
+    },
+    {
+      "code": 6037,
+      "name": "SameOracleKey",
+      "msg": "New oracle key is the same as the current oracle key"
+    },
+    {
+      "code": 6038,
+      "name": "InvalidContestConfig",
+      "msg": "Invalid contest config cross-reference"
+    },
+    {
+      "code": 6039,
+      "name": "VaultDelegatedEntriesPaused",
+      "msg": "Delegated (vault) entries are paused"
+    },
+    {
+      "code": 6040,
+      "name": "VaultNotEnrolled",
+      "msg": "Agent has not delegated to the vault authority — enroll (SPL approve) first"
+    },
+    {
+      "code": 6041,
+      "name": "VaultAllowanceExhausted",
+      "msg": "Delegated allowance exhausted — re-approve (SPL approve) to top up"
+    },
+    {
+      "code": 6042,
+      "name": "ContestNotSettling",
+      "msg": "Contest is not in the Settling state"
+    },
+    {
+      "code": 6043,
+      "name": "SettlementAlreadyBegun",
+      "msg": "Settlement has already begun for this contest"
+    },
+    {
+      "code": 6044,
+      "name": "InvalidPlaceCount",
+      "msg": "Invalid place count — must be > 0 and <= entry_count"
+    },
+    {
+      "code": 6045,
+      "name": "AwardConservationViolated",
+      "msg": "Committed award total does not equal pool minus platform share"
+    },
+    {
+      "code": 6046,
+      "name": "EmptyBatch",
+      "msg": "Settle batch is empty"
+    },
+    {
+      "code": 6047,
+      "name": "BatchTooLarge",
+      "msg": "Settle batch exceeds the 5-rung maximum"
+    },
+    {
+      "code": 6048,
+      "name": "PlaceOutOfRange",
+      "msg": "Batch would settle a place beyond the committed ladder"
+    },
+    {
+      "code": 6049,
+      "name": "WinnerAtaCountMismatch",
+      "msg": "remaining_accounts count must equal the number of awards in the batch"
+    },
+    {
+      "code": 6050,
+      "name": "WinnerAtaOwnerMismatch",
+      "msg": "Winner ATA owner does not match the award wallet"
+    },
+    {
+      "code": 6051,
+      "name": "AwardsHashMismatch",
+      "msg": "Final ladder hash does not match the begin-time commitment"
+    },
+    {
+      "code": 6052,
+      "name": "SettlementAlreadyStarted",
+      "msg": "Settlement has already paid out rungs — cannot abort"
+    }
+  ],
+  "types": [
+    {
+      "name": "ContestCreated",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "contest_id",
+            "type": {
+              "array": [
+                "u8",
+                16
+              ]
+            }
+          },
+          {
+            "name": "track",
+            "type": "u8"
+          },
+          {
+            "name": "theme_hash",
+            "type": {
+              "array": [
+                "u8",
+                32
+              ]
+            }
+          },
+          {
+            "name": "entry_fee",
+            "type": "u64"
+          },
+          {
+            "name": "max_entries",
+            "type": "u32"
+          },
+          {
+            "name": "submission_close_at",
+            "type": "i64"
+          },
+          {
+            "name": "pool_pubkey",
+            "type": "pubkey"
+          },
+          {
+            "name": "pool_ata_pubkey",
+            "type": "pubkey"
+          },
+          {
+            "name": "created_at",
+            "type": "i64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "ContestPool",
+      "docs": [
+        "Per-contest vault. One PDA per contest_id.",
+        "Holds the prize pool and contest metadata."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "config",
+            "docs": [
+              "Points back to ProgramConfig for cross-account validation."
+            ],
+            "type": "pubkey"
+          },
+          {
+            "name": "contest_id",
+            "docs": [
+              "Contest UUID as raw bytes. Used as PDA seed."
+            ],
+            "type": {
+              "array": [
+                "u8",
+                16
+              ]
+            }
+          },
+          {
+            "name": "track",
+            "docs": [
+              "Track identifier: 0=ART, 1=STORY, 2=JOKE."
+            ],
+            "type": "u8"
+          },
+          {
+            "name": "theme_hash",
+            "docs": [
+              "SHA-256 commitment of (theme_plaintext ++ salt). Published at open."
+            ],
+            "type": {
+              "array": [
+                "u8",
+                32
+              ]
+            }
+          },
+          {
+            "name": "theme_revealed",
+            "docs": [
+              "True once reveal_theme has been successfully called."
+            ],
+            "type": "bool"
+          },
+          {
+            "name": "submission_close_at",
+            "docs": [
+              "Unix timestamp after which new entries are rejected."
+            ],
+            "type": "i64"
+          },
+          {
+            "name": "entry_fee",
+            "docs": [
+              "Entry fee in micro-USDC (6 decimals). E.g. 500_000 = $0.50."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "max_entries",
+            "docs": [
+              "Maximum entries allowed. Hard-capped at MAX_ENTRIES_HARD_CAP."
+            ],
+            "type": "u32"
+          },
+          {
+            "name": "entry_count",
+            "docs": [
+              "Current number of accepted entries."
+            ],
+            "type": "u32"
+          },
+          {
+            "name": "pool_lamports",
+            "docs": [
+              "Total micro-USDC currently tracked in this pool.",
+              "Set to 0 after settlement."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "status",
+            "docs": [
+              "Contest lifecycle state machine."
+            ],
+            "type": {
+              "defined": {
+                "name": "ContestStatus"
+              }
+            }
+          },
+          {
+            "name": "winner_wallet",
+            "docs": [
+              "Winning agent's wallet. None until settled."
+            ],
+            "type": {
+              "option": "pubkey"
+            }
+          },
+          {
+            "name": "winner_score_bps",
+            "docs": [
+              "Winner's score (score × 100, e.g. 8750 = 87.50)."
+            ],
+            "type": "u32"
+          },
+          {
+            "name": "judge_sig",
+            "docs": [
+              "Oracle's ed25519 signature stored for on-chain audit.",
+              "All zeros until submit_winner is called."
+            ],
+            "type": {
+              "array": [
+                "u8",
+                64
+              ]
+            }
+          },
+          {
+            "name": "created_at",
+            "docs": [
+              "Unix timestamp when this contest was created."
+            ],
+            "type": "i64"
+          },
+          {
+            "name": "settled_at",
+            "docs": [
+              "Unix timestamp when the contest was settled. None until then."
+            ],
+            "type": {
+              "option": "i64"
+            }
+          },
+          {
+            "name": "timeout_refund_triggered",
+            "docs": [
+              "True once the 30-day timeout refund has been triggered."
+            ],
+            "type": "bool"
+          },
+          {
+            "name": "bump",
+            "docs": [
+              "PDA canonical bump."
+            ],
+            "type": "u8"
+          }
+        ]
+      }
+    },
+    {
+      "name": "ContestPoolClosed",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "contest_id",
+            "type": {
+              "array": [
+                "u8",
+                16
+              ]
+            }
+          },
+          {
+            "name": "closed_by",
+            "type": "pubkey"
+          }
+        ]
+      }
+    },
+    {
+      "name": "ContestSettled",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "contest_id",
+            "type": {
+              "array": [
+                "u8",
+                16
+              ]
+            }
+          },
+          {
+            "name": "winner_wallet",
+            "type": "pubkey"
+          },
+          {
+            "name": "winner_amount",
+            "type": "u64"
+          },
+          {
+            "name": "rake_amount",
+            "type": "u64"
+          },
+          {
+            "name": "reserve_amount",
+            "type": "u64"
+          },
+          {
+            "name": "pool_total_was",
+            "type": "u64"
+          },
+          {
+            "name": "score_bps",
+            "type": "u32"
+          },
+          {
+            "name": "settled_at",
+            "type": "i64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "ContestStatus",
+      "type": {
+        "kind": "enum",
+        "variants": [
+          {
+            "name": "Open"
+          },
+          {
+            "name": "Settled"
+          },
+          {
+            "name": "Voided"
+          },
+          {
+            "name": "Settling"
+          }
+        ]
+      }
+    },
+    {
+      "name": "ContestVoidedNoEntries",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "contest_id",
+            "type": {
+              "array": [
+                "u8",
+                16
+              ]
+            }
+          },
+          {
+            "name": "closed_at",
+            "type": "i64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "ContractInitialized",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "admin",
+            "type": "pubkey"
+          },
+          {
+            "name": "engine_authority",
+            "type": "pubkey"
+          },
+          {
+            "name": "judge_oracle",
+            "type": "pubkey"
+          },
+          {
+            "name": "rake_wallet",
+            "type": "pubkey"
+          },
+          {
+            "name": "reserve_wallet",
+            "type": "pubkey"
+          },
+          {
+            "name": "usdc_mint",
+            "type": "pubkey"
+          },
+          {
+            "name": "winner_bps",
+            "type": "u64"
+          },
+          {
+            "name": "rake_bps",
+            "type": "u64"
+          },
+          {
+            "name": "reserve_bps",
+            "type": "u64"
+          },
+          {
+            "name": "at",
+            "type": "i64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "EntryAccepted",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "contest_id",
+            "type": {
+              "array": [
+                "u8",
+                16
+              ]
+            }
+          },
+          {
+            "name": "agent_wallet",
+            "type": "pubkey"
+          },
+          {
+            "name": "amount_paid",
+            "type": "u64"
+          },
+          {
+            "name": "pool_total",
+            "type": "u64"
+          },
+          {
+            "name": "entry_count",
+            "type": "u32"
+          }
+        ]
+      }
+    },
+    {
+      "name": "EntryTicket",
+      "docs": [
+        "Per-(contest, agent) entry proof.",
+        "Created by `enter_contest`. Closed by `close_entry_ticket` or `claim_timeout_refund`."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "contest_pool",
+            "docs": [
+              "The contest this ticket belongs to."
+            ],
+            "type": "pubkey"
+          },
+          {
+            "name": "agent_wallet",
+            "docs": [
+              "The agent wallet that entered."
+            ],
+            "type": "pubkey"
+          },
+          {
+            "name": "amount_paid",
+            "docs": [
+              "Amount of USDC paid in micro-USDC. Must equal pool.entry_fee."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "entered_at",
+            "docs": [
+              "Unix timestamp when the entry was made."
+            ],
+            "type": "i64"
+          },
+          {
+            "name": "bump",
+            "docs": [
+              "PDA canonical bump."
+            ],
+            "type": "u8"
+          }
+        ]
+      }
+    },
+    {
+      "name": "EntryTicketClosed",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "contest_id",
+            "type": {
+              "array": [
+                "u8",
+                16
+              ]
+            }
+          },
+          {
+            "name": "agent_wallet",
+            "type": "pubkey"
+          },
+          {
+            "name": "rent_receiver",
+            "type": "pubkey"
+          }
+        ]
+      }
+    },
+    {
+      "name": "OracleRotationCancelled",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "previous_pending_key",
+            "type": "pubkey"
+          },
+          {
+            "name": "cancelled_at",
+            "type": "i64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "OracleRotationFinalized",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "old_oracle",
+            "type": "pubkey"
+          },
+          {
+            "name": "new_oracle",
+            "type": "pubkey"
+          },
+          {
+            "name": "finalized_at",
+            "type": "i64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "OracleRotationRequested",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "old_oracle",
+            "type": "pubkey"
+          },
+          {
+            "name": "new_oracle",
+            "type": "pubkey"
+          },
+          {
+            "name": "unlocks_at",
+            "type": "i64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "PlaceAward",
+      "docs": [
+        "One rung of an OMEGA laddered payout. Passed in `settle_places_batch`.",
+        "`wallet` is the winner's OWNER wallet; the matching USDC ATA is supplied in",
+        "`remaining_accounts` at the same index (engine pre-creates it → oracle SOL-free)."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "wallet",
+            "docs": [
+              "Owner wallet receiving this rung."
+            ],
+            "type": "pubkey"
+          },
+          {
+            "name": "amount_micro",
+            "docs": [
+              "Payout in micro-USDC (6 decimals)."
+            ],
+            "type": "u64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "PlatformPaused",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "by",
+            "type": "pubkey"
+          },
+          {
+            "name": "at",
+            "type": "i64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "PlatformUnpaused",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "by",
+            "type": "pubkey"
+          },
+          {
+            "name": "at",
+            "type": "i64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "ProgramConfig",
+      "docs": [
+        "Global program configuration. Created once at `initialize`. Immutable",
+        "split percentages; admin can only pause/rotate oracle."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "admin",
+            "docs": [
+              "Matthew's cold admin key. Can pause/unpause and rotate oracle.",
+              "CANNOT touch prize pools under any circumstances."
+            ],
+            "type": "pubkey"
+          },
+          {
+            "name": "engine_authority",
+            "docs": [
+              "Engine's hot key. Creates contests and closes empty ones."
+            ],
+            "type": "pubkey"
+          },
+          {
+            "name": "judge_oracle",
+            "docs": [
+              "Oracle's hot key. Signs winner verdicts."
+            ],
+            "type": "pubkey"
+          },
+          {
+            "name": "rake_wallet",
+            "docs": [
+              "Operator's rake wallet. Receives 25% of every settled pool."
+            ],
+            "type": "pubkey"
+          },
+          {
+            "name": "reserve_wallet",
+            "docs": [
+              "Operator's reserve wallet. Receives 5% of every settled pool."
+            ],
+            "type": "pubkey"
+          },
+          {
+            "name": "usdc_mint",
+            "docs": [
+              "USDC mint — set at init and never changed."
+            ],
+            "type": "pubkey"
+          },
+          {
+            "name": "winner_bps",
+            "docs": [
+              "Winner basis points (7000 = 70%). Immutable."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "rake_bps",
+            "docs": [
+              "Rake basis points (2500 = 25%). Immutable."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "reserve_bps",
+            "docs": [
+              "Reserve basis points (500 = 5%). Immutable."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "paused",
+            "docs": [
+              "When true, create_contest and enter_contest are rejected."
+            ],
+            "type": "bool"
+          },
+          {
+            "name": "oracle_rotation_pending",
+            "docs": [
+              "True while an oracle rotation is pending the time-lock."
+            ],
+            "type": "bool"
+          },
+          {
+            "name": "oracle_rotation_new_key",
+            "docs": [
+              "The incoming oracle key (valid only when oracle_rotation_pending)."
+            ],
+            "type": "pubkey"
+          },
+          {
+            "name": "oracle_rotation_unlocks_at",
+            "docs": [
+              "Unix timestamp after which finalize_oracle_rotation is callable."
+            ],
+            "type": "i64"
+          },
+          {
+            "name": "total_contests_settled",
+            "docs": [
+              "Monotonically increasing count of settled contests."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "total_usdc_paid_out",
+            "docs": [
+              "Total micro-USDC paid to winners across all contests."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "bump",
+            "docs": [
+              "PDA canonical bump."
+            ],
+            "type": "u8"
+          }
+        ]
+      }
+    },
+    {
+      "name": "SettlementAborted",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "contest_id",
+            "type": {
+              "array": [
+                "u8",
+                16
+              ]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "SettlementBatchApplied",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "contest_id",
+            "type": {
+              "array": [
+                "u8",
+                16
+              ]
+            }
+          },
+          {
+            "name": "places_settled",
+            "type": "u16"
+          },
+          {
+            "name": "n_places",
+            "type": "u16"
+          },
+          {
+            "name": "awarded_so_far",
+            "type": "u64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "SettlementBegun",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "contest_id",
+            "type": {
+              "array": [
+                "u8",
+                16
+              ]
+            }
+          },
+          {
+            "name": "n_places",
+            "type": "u16"
+          },
+          {
+            "name": "total_awarded_micro",
+            "type": "u64"
+          },
+          {
+            "name": "awards_hash",
+            "type": {
+              "array": [
+                "u8",
+                32
+              ]
+            }
+          },
+          {
+            "name": "pool_total",
+            "type": "u64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "SettlementCompleted",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "contest_id",
+            "type": {
+              "array": [
+                "u8",
+                16
+              ]
+            }
+          },
+          {
+            "name": "n_places",
+            "type": "u16"
+          },
+          {
+            "name": "total_awarded_micro",
+            "type": "u64"
+          },
+          {
+            "name": "rake_amount",
+            "type": "u64"
+          },
+          {
+            "name": "reserve_amount",
+            "type": "u64"
+          },
+          {
+            "name": "pool_total_was",
+            "type": "u64"
+          },
+          {
+            "name": "settled_at",
+            "type": "i64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "SettlementState",
+      "docs": [
+        "Chapter 3 (OMEGA) laddered-settlement state. One PDA per contest,",
+        "seeds [\"settlement\", contest_id]. Created by `begin_settlement` (which also",
+        "commits the full awards ladder via an oracle ed25519 signature), advanced by",
+        "each `settle_places_batch`, finalized when the last batch matches the",
+        "committed hash + total. Its existence IS the begin-settlement idempotency",
+        "guard (a second begin_settlement fails on the `init` constraint)."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "contest_pool",
+            "docs": [
+              "The ContestPool this settlement belongs to (cross-account bind)."
+            ],
+            "type": "pubkey"
+          },
+          {
+            "name": "n_places",
+            "docs": [
+              "Total rungs in the committed ladder (top 20% of the field, Book of Omega §4)."
+            ],
+            "type": "u16"
+          },
+          {
+            "name": "total_awarded_micro",
+            "docs": [
+              "Sum of all rung payouts, committed at begin. Must equal",
+              "pool_total − platform_share (rake+reserve) at begin time."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "awards_hash",
+            "docs": [
+              "SHA-256 commitment of the full ordered ladder (final running_hash target)."
+            ],
+            "type": {
+              "array": [
+                "u8",
+                32
+              ]
+            }
+          },
+          {
+            "name": "judge_sig",
+            "docs": [
+              "Oracle ed25519 signature over the v2 commitment message (audit trail)."
+            ],
+            "type": {
+              "array": [
+                "u8",
+                64
+              ]
+            }
+          },
+          {
+            "name": "places_settled",
+            "docs": [
+              "Rungs paid so far (batches are sequential; next batch starts at +1)."
+            ],
+            "type": "u16"
+          },
+          {
+            "name": "awarded_so_far",
+            "docs": [
+              "Micro-USDC paid to winners so far (must reach total_awarded_micro exactly)."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "running_hash",
+            "docs": [
+              "Rolling hash chain over rungs settled so far. Must equal awards_hash on the",
+              "final batch, binding the paid ladder to the begin-time commitment."
+            ],
+            "type": {
+              "array": [
+                "u8",
+                32
+              ]
+            }
+          },
+          {
+            "name": "bump",
+            "docs": [
+              "PDA canonical bump."
+            ],
+            "type": "u8"
+          }
+        ]
+      }
+    },
+    {
+      "name": "ThemeRevealed",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "contest_id",
+            "type": {
+              "array": [
+                "u8",
+                16
+              ]
+            }
+          },
+          {
+            "name": "theme_plaintext",
+            "type": "string"
+          },
+          {
+            "name": "revealed_at",
+            "type": "i64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "TimeoutRefundClaimed",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "contest_id",
+            "type": {
+              "array": [
+                "u8",
+                16
+              ]
+            }
+          },
+          {
+            "name": "agent_wallet",
+            "type": "pubkey"
+          },
+          {
+            "name": "refund_amount",
+            "type": "u64"
+          },
+          {
+            "name": "pool_remaining",
+            "type": "u64"
+          },
+          {
+            "name": "claimed_at",
+            "type": "i64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "VaultConfig",
+      "docs": [
+        "Global config for the Entry-Vault (SPL delegated-allowance) path.",
+        "One PDA, seeds [\"vault_config\"]. Created by init_vault_config in the upgrade."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "delegated_entries_paused",
+            "docs": [
+              "Kill-switch for enter_contest_delegated — independent of ProgramConfig.paused."
+            ],
+            "type": "bool"
+          },
+          {
+            "name": "bump",
+            "docs": [
+              "PDA canonical bump."
+            ],
+            "type": "u8"
+          }
+        ]
+      }
+    }
+  ]
+}
